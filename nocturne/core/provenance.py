@@ -452,6 +452,9 @@ def _background_params(ser) -> list[str]:
     """Painted Background: the amount and how much was painted. The strokes
     themselves are the project's, not report prose."""
     out = [f"- amount: {ser.get('amount', '')}"]
+    if ser.get("margin"):
+        m = int(ser["margin"])
+        out.append(f"- margin: {m} box{'es' if m > 1 else ''}")
     strokes = ser.get("strokes")
     if strokes is None:
         out.append("- painting: none (automatic selection only)")

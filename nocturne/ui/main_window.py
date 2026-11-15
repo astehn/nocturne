@@ -5587,6 +5587,8 @@ class MainWindow(QMainWindow):
             # "painted" already says whose code ran; naming Nocturne again
             # would read "strong, painted (Nocturne)".
             label = f"{option.get('amount', '')}, painted"
+            if option.get("margin"):
+                label += f", margin {option['margin']}"
             engine_tag = None
         elif stage_id == "levels" and parse_levels_option(option).auto:
             # The one Levels option that IS user-facing: it says the black point

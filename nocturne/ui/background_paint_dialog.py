@@ -23,7 +23,8 @@ import copy
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (QAction, QColor, QImage, QKeySequence, QPainter,
+                           QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog,
                                QHBoxLayout, QLabel, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
@@ -37,6 +38,9 @@ from .worker import run_async
 from .zoom_pill import ZoomPill
 
 _PREFERRED = (1180, 760)
+# A new paint session's margin (boxes the nebula is grown by). A reopened
+# record keeps its own, and an old one without the key is None.
+_DEFAULT_MARGIN = 1
 _VIEW_MIN = (420, 320)
 
 # The mockup's colours. Painted strokes at ~45% alpha; the Auto-mask layer the
@@ -303,6 +307,11 @@ class BackgroundPaintDialog(QDialog):
         seed = normalise_painted(option) if option else None
         self._strokes: list = copy.deepcopy((seed or {}).get("strokes") or [])
         amount = (seed or {}).get("amount", "strong")
+        margin = (seed or {}).get("margin", 0) if seed else _DEFAULT_MARGIN
+        # Snapshots of the stroke list, for Cmd+Z / Shift+Cmd+Z. The seed is
+        # the floor: undo never takes away paint from an earlier session.
+        self._undo: list = []
+        self._redo: list = []
 
         self._auto = None          # full-res labels, while Auto-mask is on
         self._auto_busy = False
@@ -359,10 +368,43 @@ class BackgroundPaintDialog(QDialog):
         self.clear_btn = QPushButton("Clear all")
         self.clear_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.clear_btn.clicked.connect(self._clear)
+        self.undo_btn = QPushButton("Undo")
+        self.redo_btn = QPushButton("Redo")
+        self.undo_action = QAction("Undo", self)
+        self.undo_action.setShortcuts(QKeySequence.StandardKey.Undo)
+        self.redo_action = QAction("Redo", self)
+        self.redo_action.setShortcuts(QKeySequence.StandardKey.Redo)
+        for b, act, fn in ((self.undo_btn, self.undo_action, self._undo_step),
+                           (self.redo_btn, self.redo_action, self._redo_step)):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            act.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            act.triggered.connect(fn)
+            b.clicked.connect(act.trigger)
+            self.addAction(act)
+        self._sync_undo()
         self.show_mask_check = QCheckBox("Show mask")
         self.show_mask_check.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.show_mask_check.setChecked(True)
         self.show_mask_check.toggled.connect(lambda _v: self._compose())
+
+        self.margin_btns = []
+        self._margins = QButtonGroup(self)
+        for m, (text, tip) in enumerate((
+                ("None", "Use every box the selection calls sky"),
+                ("1", "Keep sky samples one box away from the nebula, so its "
+                      "faint glow is not taken for sky"),
+                ("2", "Keep sky samples two boxes away from the nebula"))):
+            b = QPushButton(text)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(tip)
+            b.setObjectName("level")
+            if m in (0, 2):
+                b.setProperty("seg", "first" if m == 0 else "last")
+            self._margins.addButton(b)
+            b.clicked.connect(self._margin_changed)
+            self.margin_btns.append(b)
+        self.margin_btns[margin].setChecked(True)
 
         self.light_btn = tool("Light", "Remove about half of the modelled gradient")
         self.strong_btn = tool("Strong", "Remove the whole modelled gradient")
@@ -394,8 +436,19 @@ class BackgroundPaintDialog(QDialog):
         tools.addWidget(self.size_slider)
         tools.addWidget(heading("Mask"))
         tools.addWidget(self.auto_btn)
+        undo_row = QHBoxLayout()
+        undo_row.addWidget(self.undo_btn)
+        undo_row.addWidget(self.redo_btn)
+        tools.addLayout(undo_row)
         tools.addWidget(self.clear_btn)
         tools.addWidget(self.show_mask_check)
+        margin_row = QHBoxLayout()
+        margin_row.addWidget(QLabel("Margin"))
+        margin_row.addStretch(1)
+        margin_row.setSpacing(0)
+        for b in self.margin_btns:
+            margin_row.addWidget(b)
+        tools.addLayout(margin_row)
         tools.addWidget(heading("Amount"))
         amt_row = QHBoxLayout()
         amt_row.setSpacing(0)
@@ -458,8 +511,9 @@ class BackgroundPaintDialog(QDialog):
     def option(self) -> dict:
         """The painted option, normalised exactly as the step will record it."""
         amount = "light" if self.light_btn.isChecked() else "strong"
+        margin = next(m for m, b in enumerate(self.margin_btns) if b.isChecked())
         return normalise_painted({"method": "painted", "amount": amount,
-                                  "strokes": self._strokes})
+                                  "margin": margin, "strokes": self._strokes})
 
     def _showing_result(self) -> bool:
         return self.preview_btn.isChecked() and self._result is not None
@@ -474,18 +528,54 @@ class BackgroundPaintDialog(QDialog):
         self.view.flash_ring()
 
     def _stroke_done(self, stroke: dict) -> None:
-        self._strokes.append(stroke)
+        self._remember()
+        self._strokes = self._strokes + [stroke]
         self._edited()
 
     def _clear(self) -> None:
+        if not self._strokes:
+            return
+        self._remember()
         self._strokes = []
         self._edited()
+
+    # --- undo / redo: whole stroke lists, so Clear all undoes in one step
+    def _remember(self) -> None:
+        self._undo.append(self._strokes)
+        self._redo = []
+        self._sync_undo()
+
+    def _undo_step(self) -> None:
+        if not self._undo or self._applying:
+            return
+        self._redo.append(self._strokes)
+        self._strokes = self._undo.pop()
+        self._sync_undo()
+        self._edited()
+
+    def _redo_step(self) -> None:
+        if not self._redo or self._applying:
+            return
+        self._undo.append(self._strokes)
+        self._strokes = self._redo.pop()
+        self._sync_undo()
+        self._edited()
+
+    def _sync_undo(self) -> None:
+        self.undo_btn.setEnabled(bool(self._undo))
+        self.redo_btn.setEnabled(bool(self._redo))
+        self.undo_action.setEnabled(bool(self._undo))
+        self.redo_action.setEnabled(bool(self._redo))
 
     def _amount_changed(self) -> None:
         self._result = None
         if self.preview_btn.isChecked():
             self._start_result()
         self._render()
+
+    def _margin_changed(self) -> None:
+        """Changes what counts as sky, like a stroke, but is not one: no undo."""
+        self._edited()
 
     def _edited(self) -> None:
         """Strokes changed: both derived views are stale."""
@@ -513,13 +603,15 @@ class BackgroundPaintDialog(QDialog):
             return
         from ..core.painted_background import auto_labels, rasterize_strokes
         data, shape = self._base.data, self._base.data.shape[:2]
-        strokes = copy.deepcopy(self.option()["strokes"])
+        opt = self.option()
+        strokes = copy.deepcopy(opt["strokes"])
+        margin = opt.get("margin", 0)
         gen = self._auto_gen
         self._auto_busy, self._auto_dirty = True, False
 
         def job():
             labels = rasterize_strokes(strokes, shape) if strokes else None
-            return auto_labels(data, labels)
+            return auto_labels(data, labels, margin)
 
         run_async(self._pool, job, lambda lab: self._auto_landed(gen, lab, None),
                   lambda exc: self._auto_landed(gen, None, exc))
@@ -569,7 +661,8 @@ class BackgroundPaintDialog(QDialog):
         self._result_busy, self._result_dirty = True, False
 
         def job():
-            out, _model = apply_painted(base, opt.get("strokes"), _AMOUNT[opt["amount"]])
+            out, _model = apply_painted(base, opt.get("strokes"), _AMOUNT[opt["amount"]],
+                                        opt.get("margin", 0))
             token.check()
             return out
 
