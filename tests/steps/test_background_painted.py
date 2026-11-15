@@ -174,3 +174,46 @@ def test_provenance_and_receipt_name_painted():
     assert note.engine == "Nocturne" and note.reason == "" and not note.unavailable
     # no option -> unchanged answer
     assert receipt.engine_for("background", Settings()).unavailable
+
+
+# --- margin (2026-11-15): grows the nebula before the fit
+def test_margin_is_recorded_only_when_set_and_reaches_the_fit(monkeypatch):
+    from nocturne.steps import background as bg
+    from nocturne.steps.background import normalise_painted
+    old = normalise_painted(_opt(STROKES))
+    assert "margin" not in old                      # old records stay as they were
+    assert "margin" not in normalise_painted({**_opt([]), "margin": 0})
+    assert normalise_painted({**_opt([]), "margin": 2})["margin"] == 2
+    # a recipe keeps it: margin is not about one picture's paint
+    assert serialize_option("background", {**_opt(STROKES), "margin": 1})["margin"] == 1
+    with pytest.raises(ValueError, match="margin"):
+        normalise_painted({**_opt([]), "margin": 5})
+    for bad in (1.0, True, "1"):
+        with pytest.raises(ValueError, match="margin"):
+            normalise_painted({**_opt([]), "margin": bad})
+    seen = []
+    import nocturne.core.painted_background as pb
+    real = pb.apply_painted
+    monkeypatch.setattr(pb, "apply_painted",
+                        lambda img, s, a, margin=0: seen.append(margin) or real(img, s, a, margin))
+    _no_graxpert_step().apply(_img(), {**_opt([]), "margin": 1})
+    _no_graxpert_step().apply(_img(), _opt([]))
+    assert seen == [1, 0]
+
+
+def test_log_and_provenance_name_the_margin():
+    from nocturne.ui.main_window import MainWindow
+    opt = {**_opt(STROKES), "margin": 2}
+    assert MainWindow._step_log_label("background", opt, "Nocturne") == "strong, painted, margin 2"
+    rep = provenance.build_report([("Background", opt)], {}, app_version="1",
+                                  date=__import__("datetime").date(2026, 11, 15))
+    assert "- margin: 2 boxes" in rep
+    rep0 = provenance.build_report([("Background", _opt(STROKES))], {}, app_version="1",
+                                   date=__import__("datetime").date(2026, 11, 15))
+    assert "margin" not in rep0
+
+
+def test_the_two_margin_lists_agree():
+    from nocturne.core.painted_background import MARGINS as core
+    from nocturne.steps.background import MARGINS as step
+    assert core == step

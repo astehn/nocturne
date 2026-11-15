@@ -245,7 +245,7 @@ def test_a_paint_apply_commits_the_editors_own_result(qtbot, tmp_path, monkeypat
     from nocturne.steps.background import BackgroundStep
     want = BackgroundStep(None).apply(AstroImage(base), opt)
     assert np.array_equal(win.project.current().data, want.data)
-    assert "Background (strong, painted)" in win.log_panel.text()
+    assert "Background (strong, painted, margin 1)" in win.log_panel.text()
 
 
 def test_the_paint_dialog_is_deleted_after_it_closes(qtbot, tmp_path, monkeypatch):

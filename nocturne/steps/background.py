@@ -52,6 +52,9 @@ _AMOUNT = {"light": 0.5, "strong": 1.0}
 
 # Strokes a painted option may carry; anything else is a corrupt record.
 _STROKE_KINDS = ("sky", "nebula", "erase")
+# Boxes the nebula is grown by before the fit (painted_background.MARGINS; kept
+# literal here so reading a record does not import the fitting code).
+MARGINS = (0, 1, 2)
 
 # Said when a painted option arrives with no "strokes" key at all: that is a
 # recipe or preset replayed on a new picture, where one picture's strokes mean
@@ -73,6 +76,15 @@ def normalise_painted(option: dict, *, keep_strokes: bool = True) -> dict:
     if amount not in _AMOUNT:
         raise ValueError(f"Painted background: unknown amount {amount!r}")
     out: dict = {"method": "painted", "amount": amount}
+    # Absent means None, the only margin before 2026-11-15, so every older
+    # record replays unchanged; written only when set.
+    margin = option.get("margin", 0)
+    # `in` alone lets 1.0 and True through, and the editor indexes its
+    # buttons with it.
+    if type(margin) is not int or margin not in MARGINS:
+        raise ValueError(f"Painted background: unknown margin {margin!r}")
+    if margin:
+        out["margin"] = margin
     if keep_strokes and "strokes" in option:
         strokes = []
         for s in option["strokes"] or []:
@@ -129,7 +141,8 @@ class BackgroundStep(Step):
             # a mosaic border shows no fake gradient.
             from ..core.painted_background import apply_painted
             opt = self.adopt_painted(option)
-            out, _model = apply_painted(img, opt.get("strokes"), _AMOUNT[opt["amount"]])
+            out, _model = apply_painted(img, opt.get("strokes"), _AMOUNT[opt["amount"]],
+                                        opt.get("margin", 0))
             return out
         self.last_engine = "GraXpert"
         amount = _AMOUNT[option]

@@ -353,7 +353,7 @@ def test_preview_jobs_are_single_flight(qtbot, monkeypatch):
     lock = threading.Lock()
     state = {"running": 0, "peak": 0, "calls": 0, "last": None}
 
-    def slow(img, strokes, amount):
+    def slow(img, strokes, amount, margin=0):
         with lock:
             state["running"] += 1
             state["calls"] += 1
@@ -361,7 +361,7 @@ def test_preview_jobs_are_single_flight(qtbot, monkeypatch):
             state["last"] = strokes
         time.sleep(0.4)
         try:
-            return real(img, strokes, amount)
+            return real(img, strokes, amount, margin)
         finally:
             with lock:
                 state["running"] -= 1
@@ -572,3 +572,146 @@ def test_the_chosen_amount_brush_and_auto_mask_look_chosen(qtbot):
     off = _fill(dlg.auto_btn)
     dlg.auto_btn.setChecked(True)
     assert _fill(dlg.auto_btn) != off
+
+
+# --- undo / redo (his ask after testing v0.58.0: Cmd+Z for a stroke)
+def test_undo_removes_the_last_stroke_and_redo_brings_it_back(qtbot):
+    dlg = _open(qtbot)
+    cx, cy = _centre(dlg)
+    dlg.nebula_btn.click()
+    _drag(dlg.view, [(cx - 30, cy), (cx + 30, cy)])
+    dlg.sky_btn.click()
+    _drag(dlg.view, [(cx - 30, cy + 40), (cx + 30, cy + 40)])
+    both = dlg.option()["strokes"]
+    assert [s["kind"] for s in both] == ["nebula", "sky"]
+    dlg.undo_btn.click()
+    assert dlg.option()["strokes"] == both[:1]
+    dlg.redo_btn.click()
+    assert dlg.option()["strokes"] == both
+
+
+def test_cmd_z_and_shift_cmd_z_are_the_standard_keys(qtbot):
+    from PySide6.QtGui import QKeySequence
+    dlg = _open(qtbot)
+    assert dlg.undo_action.shortcuts()[0] == QKeySequence(QKeySequence.StandardKey.Undo)
+    assert QKeySequence(QKeySequence.StandardKey.Redo) in dlg.redo_action.shortcuts()
+    cx, cy = _centre(dlg)
+    _drag(dlg.view, [(cx, cy), (cx + 20, cy)])
+    dlg.activateWindow()
+    qtbot.waitUntil(dlg.isActiveWindow, timeout=2000)
+    # Qt's Ctrl is the Mac's Cmd key.
+    qtbot.keyClick(dlg.view, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert dlg.option()["strokes"] == []
+    qtbot.keyClick(dlg.view, Qt.Key.Key_Z,
+                   Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+    assert len(dlg.option()["strokes"]) == 1
+
+
+def test_undo_brings_back_what_clear_all_removed(qtbot):
+    dlg = _open(qtbot)
+    cx, cy = _centre(dlg)
+    _drag(dlg.view, [(cx, cy), (cx + 20, cy)])
+    _drag(dlg.view, [(cx, cy + 30), (cx + 20, cy + 30)])
+    painted = dlg.option()["strokes"]
+    dlg.clear_btn.click()
+    assert dlg.option()["strokes"] == []
+    dlg.undo_btn.click()
+    assert dlg.option()["strokes"] == painted
+
+
+def test_a_new_stroke_after_undo_drops_the_redo(qtbot):
+    dlg = _open(qtbot)
+    cx, cy = _centre(dlg)
+    _drag(dlg.view, [(cx, cy), (cx + 20, cy)])
+    dlg.undo_btn.click()
+    assert dlg.redo_btn.isEnabled()
+    _drag(dlg.view, [(cx, cy + 30), (cx + 20, cy + 30)])
+    assert not dlg.redo_btn.isEnabled()
+    assert len(dlg.option()["strokes"]) == 1
+
+
+def test_undo_stops_at_the_strokes_the_editor_opened_with(qtbot):
+    """Reopening the editor on an applied Background seeds its strokes; undo
+    must not take away paint from before this session."""
+    dlg = _open(qtbot)
+    cx, cy = _centre(dlg)
+    _drag(dlg.view, [(cx, cy), (cx + 20, cy)])
+    seed = dlg.option()
+    dlg2 = _open(qtbot, option=seed)
+    assert not dlg2.undo_btn.isEnabled()
+    _drag(dlg2.view, [(cx, cy + 30), (cx + 20, cy + 30)])
+    dlg2.undo_btn.click()
+    dlg2.undo_btn.click()      # one too many: a no-op
+    assert dlg2.option()["strokes"] == seed["strokes"]
+    assert not dlg2.undo_btn.isEnabled()
+
+
+def test_undo_refreshes_the_auto_mask(qtbot, monkeypatch):
+    dlg = _open(qtbot)
+    runs = []
+    monkeypatch.setattr(dlg, "_start_auto", lambda: runs.append(len(dlg._strokes)))
+    dlg.auto_btn.setChecked(True)
+    cx, cy = _centre(dlg)
+    _drag(dlg.view, [(cx, cy), (cx + 20, cy)])
+    dlg.undo_btn.click()
+    assert runs[-1] == 0
+
+
+# --- margin (2026-11-15)
+def test_margin_buttons_set_the_option_and_one_looks_chosen(qtbot):
+    dlg = _open(qtbot)
+    btns = dlg.margin_btns
+    assert [b.text() for b in btns] == ["None", "1", "2"]
+    for m, b in enumerate(btns):
+        b.click()
+        assert dlg.option().get("margin", 0) == m
+        assert [x.isChecked() for x in btns] == [i == m for i in range(3)]
+
+
+def test_a_new_editor_starts_at_the_default_margin_and_an_old_record_at_none(qtbot):
+    from nocturne.ui.background_paint_dialog import _DEFAULT_MARGIN
+    assert _open(qtbot).option().get("margin", 0) == _DEFAULT_MARGIN
+    old = {"method": "painted", "amount": "strong", "strokes": []}
+    assert _open(qtbot, option=old).option().get("margin", 0) == 0
+    assert _open(qtbot, option={**old, "margin": 2}).option()["margin"] == 2
+
+
+def test_margin_reaches_the_auto_mask_and_the_preview(qtbot, monkeypatch):
+    dlg = _open(qtbot)
+    dlg.margin_btns[2].click()
+    import nocturne.core.painted_background as pb
+    seen = []
+    real = pb.auto_labels
+    monkeypatch.setattr(pb, "auto_labels",
+                        lambda d, l, margin=0: seen.append(margin) or real(d, l, margin))
+    dlg.auto_btn.click()
+    qtbot.waitUntil(lambda: dlg._auto is not None, timeout=20000)
+    assert seen == [2]
+    dlg.margin_btns[1].click()          # changing it refreshes the overlay
+    qtbot.waitUntil(lambda: seen[-1:] == [1] and dlg._auto is not None, timeout=20000)
+    dlg.preview_btn.click()
+    qtbot.waitUntil(lambda: dlg._result is not None, timeout=20000)
+    expected = BackgroundStep(None).apply(dlg._base, dlg.option())
+    assert dlg.option()["margin"] == 1
+    assert np.array_equal(dlg._result.data, expected.data)
+
+
+def test_clicking_the_chosen_margin_again_reruns_nothing(qtbot, monkeypatch):
+    dlg = _open(qtbot)
+    runs = []
+    monkeypatch.setattr(dlg, "_edited", lambda: runs.append(1))
+    dlg.margin_btns[1].click()          # already the default
+    assert runs == []
+    dlg.margin_btns[2].click()
+    assert runs == [1]
+
+
+def test_undo_waits_while_apply_is_fitting(qtbot):
+    dlg = _open(qtbot)
+    cx, cy = _centre(dlg)
+    _drag(dlg.view, [(cx, cy), (cx + 20, cy)])
+    before = dlg.option()["strokes"]
+    dlg._applying = True
+    dlg.undo_action.trigger()
+    assert dlg.option()["strokes"] == before
+    dlg._applying = False

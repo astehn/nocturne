@@ -329,3 +329,120 @@ def test_sky_left_in_one_row_is_too_little_not_a_crash():
     labels[:, -2:] = NEBULA
     with pytest.raises(ValueError, match="Too little sky left"):
         background_model(data, labels)
+
+
+# ---------------------------------------------------------------- margin
+def _cloud(shape, amp_core, amp_glow):
+    """A nebula the automatic pass rejects (bright core) inside faint glow it
+    does not (the IC 1805 case, 2026-11-14): the glow's outskirts read as sky."""
+    h, w = shape[:2]
+    c = (h / 2, w / 2)
+    return (_blob(shape, c, 45.0, amp_core) + _blob(shape, c, 110.0, amp_glow)).astype(np.float32)
+
+
+def _glow_lift(model, shape):
+    h, w = shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    r = np.hypot(yy - h / 2, xx - w / 2)
+    ring = (r > 90) & (r < 160)
+    return float(model[ring].mean() - np.median(model))
+
+
+def test_margin_protects_faint_glow_around_a_rejected_nebula():
+    data = _field(seed=5)
+    amp = 8 * _NOISE
+    data = data + _cloud(data.shape, 12 * amp, amp)
+    lift = {m: _glow_lift(background_model(data, None, margin=m), data.shape) for m in (0, 1, 2)}
+    assert lift[0] > 0.03 * amp, lift            # the fixture reaches the failure
+    assert lift[1] < 0.6 * lift[0], lift
+    assert lift[2] < 0.35 * lift[0], lift
+
+
+def test_margin_zero_is_the_shipped_selection():
+    data = _field(seed=5) + _cloud((540, 960), 0.04, 0.003)
+    a, b = select_sky(data, None), select_sky(data, None, margin=0)
+    assert (a.keep == b.keep).all() and (a.forced == b.forced).all()
+
+
+def test_margin_grows_from_the_nebula_not_from_a_black_border():
+    data = _field() + _linear((540, 960), 0.4 * float(_SKY.mean()))
+    h, w = data.shape[:2]
+    data[:, :w // 4] = 0.0
+    m0, m2 = select_sky(data, None), select_sky(data, None, margin=2)
+    ny, nx = m0.grid
+    n = ny * nx
+    assert (m2.keep[:n] == m0.keep[:n]).all()
+
+
+def test_painted_sky_wins_over_the_margin():
+    data = _field(seed=5) + _cloud((540, 960), 0.04, 0.003)
+    h, w = data.shape[:2]
+    near = [{"kind": "sky", "radius": 12.0, "points": [[w / 2 + 150, h / 2]]}]
+    labels = rasterize_strokes(near, (h, w))
+    sel = select_sky(data, labels, margin=2)
+    painted = sel.forced == 1
+    assert painted.any() and sel.keep[painted].all()
+
+
+def test_a_margin_that_leaves_too_little_sky_steps_down_instead_of_failing():
+    data = _field(h=200, w=300, seed=2)
+    h, w = data.shape[:2]
+    bs = select_sky(data, None).box
+    # Nebula over all but a 3-box band on the right: margin 2 leaves one
+    # column of centres, which cannot carry a plane; margin 1 leaves two.
+    labels = np.zeros((h, w), np.uint8)
+    labels[:, : w - 3 * bs] = NEBULA
+    base = select_sky(data, labels)
+    sel = select_sky(data, labels, margin=2)
+    one = select_sky(data, labels, margin=1)
+    assert (sel.keep == one.keep).all()
+    assert 12 <= sel.keep.sum() < base.keep.sum()
+
+
+def test_auto_labels_show_the_margin():
+    data = _field(seed=5) + _cloud((540, 960), 0.04, 0.003)
+    a0 = auto_labels(data, None)
+    a2 = auto_labels(data, None, margin=2)
+    assert (a2 == NEBULA).sum() > (a0 == NEBULA).sum()
+    assert ((a0 == NEBULA) <= (a2 == NEBULA)).all()
+
+
+def test_apply_painted_passes_the_margin():
+    data = _field(seed=5) + _cloud((540, 960), 0.04, 0.003)
+    img = AstroImage(data)
+    _, s0 = apply_painted(img, [], 1.0)
+    _, s2 = apply_painted(img, [], 1.0, margin=2)
+    assert not np.allclose(s0, s2)
+
+
+def test_a_lone_star_box_does_not_grow():
+    """Margin is for objects. Growing every box a bright star rejected cut
+    Psi Eridani's sky samples from 1185 to 448 (2026-11-15)."""
+    data = _field(seed=5)
+    a, b = select_sky(data, None), select_sky(data, None, margin=2)
+    ny, nx = a.grid
+    n = ny * nx
+    assert (~a.keep[:n]).any()                  # the fixture has rejected boxes
+    assert (a.keep == b.keep).all()
+
+
+def test_a_small_painted_nebula_grows_even_below_the_group_size():
+    """A small object the user painted (a planetary, a galaxy) is under
+    _MIN_GROUP boxes, but painting it is the user saying it is an object."""
+    data = _field(seed=9)        # seed 9: no rejected star box touches the patch
+    h, w = data.shape[:2]
+    labels = rasterize_strokes([{"kind": "nebula", "radius": 15.0,
+                                 "points": [[w / 2, h / 2]]}], (h, w))
+    m0, m1 = select_sky(data, labels), select_sky(data, labels, margin=1)
+    ny, nx = m0.grid
+    n = ny * nx
+    painted = (m0.forced[:n] == -1)
+    assert 0 < painted.sum() < 12
+    from scipy.ndimage import label
+    groups, _ = label((~m0.keep[:n]).reshape(ny, nx), np.ones((3, 3), bool))
+    alone = groups.ravel()[painted]
+    assert (groups.ravel() == alone[0]).sum() == painted.sum()   # not part of a big group
+    from scipy.ndimage import binary_dilation
+    ring = binary_dilation(painted.reshape(ny, nx), np.ones((3, 3), bool)).ravel() & ~painted
+    assert m0.keep[:n][ring].sum() >= 6               # sky around it, before
+    assert not m1.keep[:n][ring].any()                # all held back, with margin

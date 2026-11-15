@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.interpolate import RBFInterpolator
-from scipy.ndimage import minimum_filter, uniform_filter
+from scipy.ndimage import binary_dilation, label, minimum_filter, uniform_filter
 
 from nocturne.core.image import AstroImage
 
@@ -47,6 +47,19 @@ _K_HI, _K_LO, _PASSES, _SMOOTH = 1.5, 5.0, 6, 1.0
 # the band: the stiff surface (_SMOOTH 1.0) cannot bend within half a box. Not
 # pinned as sky: a nebula touching the edge (NGC 7000) must stay rejectable.
 _K_HI_EDGE = 5.0
+# Margin: grow the non-sky boxes by this many boxes before the final pass, so a
+# box bordering the nebula never serves as sky. Its faint glow otherwise lifts
+# the surface there and is subtracted with the gradient (IC 1805, his test
+# 2026-11-14). Grown from rejected/painted boxes only, never from an empty
+# (black-border) box, and painted Sky always wins. A lone rejected box is a
+# bright star, not an object: growing those too cut Psi Eridani's sky samples
+# from 1185 to 448 at margin 2 (2026-11-15), so only groups of _MIN_GROUP
+# touching boxes grow, plus anything painted Nebula. Measured on the 1296-box
+# grid: the main object is a group of 83-173 boxes (M 33, IC 1805, Psi Eridani),
+# real side patches 12-25, and chance clumps of rejected boxes on a star-only
+# field reach 10 (test fixture, 300 stars).
+MARGINS = (0, 1, 2)
+_MIN_GROUP = 12
 _MIN_BOXES = 12
 _FIT_EDGE = 512
 
@@ -161,7 +174,8 @@ def _strips(d, labels, bs, ny, nx, oy, ox):
     return np.array(pts), np.stack(boxes), lb
 
 
-def select_sky(data: np.ndarray, labels: np.ndarray | None) -> BoxSelection:
+def select_sky(data: np.ndarray, labels: np.ndarray | None,
+               margin: int = 0) -> BoxSelection:
     """The first ny*nx entries are the box grid (row-major); the edge strips
     follow."""
     d = _as3(data)
@@ -183,8 +197,39 @@ def select_sky(data: np.ndarray, labels: np.ndarray | None) -> BoxSelection:
         pts = np.vstack([pts, s_pts])
         vals = np.vstack([vals, _medians(s_boxes)])
         forced = np.concatenate([forced, _force(s_boxes, s_lb)])
-    keep = _iterate(pts, vals.mean(axis=1), forced, ny, nx)
+    lum = vals.mean(axis=1)
+    keep = _iterate(pts, lum, forced, ny, nx)
+    if margin:
+        empty = (boxes == 0).all(axis=2).mean(axis=1) > _MAX_ZERO
+        painted = (lb == NEBULA).any(axis=1) if lb is not None else np.zeros(ny * nx, bool)
+        keep, forced = _grow(pts, lum, keep, forced, empty, painted, ny, nx, margin)
     return BoxSelection(pts, vals, keep, forced, (ny, nx), bs, (oy, ox))
+
+
+def _grow(pts, lum, keep, forced, empty, painted, ny, nx, margin):
+    """Rerun the selection with the margin's boxes excluded. Steps down a box
+    at a time when what is left cannot carry the fit (a frame that is mostly
+    nebula), and keeps the plain selection if even one box is too many."""
+    n = ny * nx
+    rejected = (~keep[:n] & ~empty).reshape(ny, nx)
+    groups, _ = label(rejected, np.ones((3, 3), bool))
+    sizes = np.bincount(groups.ravel())
+    sizes[0] = 0
+    src = (sizes[groups] >= _MIN_GROUP) | painted[:n].reshape(ny, nx)
+    # Each edge strip sits beside one grid box: per column top then bottom,
+    # then per row left then right (_strips' order).
+    sy = np.concatenate([np.tile([0, ny - 1], nx), np.repeat(np.arange(ny), 2)])
+    sx = np.concatenate([np.repeat(np.arange(nx), 2), np.tile([0, nx - 1], ny)])
+    for m in range(margin, 0, -1):
+        grown = binary_dilation(src, np.ones((3, 3), bool), iterations=m)
+        grown_all = np.concatenate([grown.ravel(), grown[sy, sx][:len(lum) - n]])
+        f = forced.copy()
+        f[grown_all & (f == 0)] = -1
+        try:
+            return _iterate(pts, lum, f, ny, nx), f
+        except ValueError:
+            continue
+    return keep, forced
 
 
 def _iterate(pts, lum, forced, ny, nx) -> np.ndarray:
@@ -254,11 +299,12 @@ def _pin(keep, forced):
     return keep
 
 
-def auto_labels(data: np.ndarray, labels: np.ndarray | None) -> np.ndarray:
+def auto_labels(data: np.ndarray, labels: np.ndarray | None,
+                margin: int = 0) -> np.ndarray:
     """What the fit will treat as sky, at full resolution, for the editor."""
     d = _as3(data)
     h, w = d.shape[:2]
-    sel = select_sky(d, labels)
+    sel = select_sky(d, labels, margin)
     ny, nx = sel.grid
     bs = sel.box
     oy, ox = sel.origin
@@ -298,20 +344,21 @@ def _model(d: np.ndarray, sel: BoxSelection) -> np.ndarray:
                     axis=2).astype(np.float32)
 
 
-def background_model(data: np.ndarray, labels: np.ndarray | None) -> np.ndarray:
+def background_model(data: np.ndarray, labels: np.ndarray | None,
+                     margin: int = 0) -> np.ndarray:
     d = _as3(data)
-    model = _model(d, select_sky(d, labels))
+    model = _model(d, select_sky(d, labels, margin))
     return model[..., 0] if np.ndim(data) == 2 else model
 
 
 def apply_painted(img: AstroImage, strokes: list[dict] | None,
-                  amount: float) -> tuple[AstroImage, np.ndarray]:
+                  amount: float, margin: int = 0) -> tuple[AstroImage, np.ndarray]:
     """Subtract ``amount`` of the model, re-levelled to the sky's median so
     the sky keeps its level (the GraXpert route's pedestal behaviour)."""
     d = _as3(img.data)
     h, w, _ = d.shape
     labels = rasterize_strokes(strokes or [], (h, w)) if strokes else None
-    sel = select_sky(d, labels)
+    sel = select_sky(d, labels, margin)
     model = _model(d, sel)
     ys = np.minimum((sel.pts[sel.keep, 0] * h).astype(int), h - 1)
     xs = np.minimum((sel.pts[sel.keep, 1] * w).astype(int), w - 1)
