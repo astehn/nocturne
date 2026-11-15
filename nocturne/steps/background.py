@@ -79,7 +79,9 @@ def normalise_painted(option: dict, *, keep_strokes: bool = True) -> dict:
     # Absent means None, the only margin before 2026-11-15, so every older
     # record replays unchanged; written only when set.
     margin = option.get("margin", 0)
-    if margin not in MARGINS:
+    # `in` alone lets 1.0 and True through, and the editor indexes its
+    # buttons with it.
+    if type(margin) is not int or margin not in MARGINS:
         raise ValueError(f"Painted background: unknown margin {margin!r}")
     if margin:
         out["margin"] = margin

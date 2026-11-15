@@ -402,9 +402,12 @@ class BackgroundPaintDialog(QDialog):
             if m in (0, 2):
                 b.setProperty("seg", "first" if m == 0 else "last")
             self._margins.addButton(b)
-            b.clicked.connect(self._margin_changed)
             self.margin_btns.append(b)
         self.margin_btns[margin].setChecked(True)
+        # After the initial check, so setting up does not count as a change;
+        # `toggled`, not `clicked`, so re-clicking the chosen one is no change.
+        for b in self.margin_btns:
+            b.toggled.connect(lambda on: on and self._margin_changed())
 
         self.light_btn = tool("Light", "Remove about half of the modelled gradient")
         self.strong_btn = tool("Strong", "Remove the whole modelled gradient")

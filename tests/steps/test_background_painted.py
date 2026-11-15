@@ -188,6 +188,9 @@ def test_margin_is_recorded_only_when_set_and_reaches_the_fit(monkeypatch):
     assert serialize_option("background", {**_opt(STROKES), "margin": 1})["margin"] == 1
     with pytest.raises(ValueError, match="margin"):
         normalise_painted({**_opt([]), "margin": 5})
+    for bad in (1.0, True, "1"):
+        with pytest.raises(ValueError, match="margin"):
+            normalise_painted({**_opt([]), "margin": bad})
     seen = []
     import nocturne.core.painted_background as pb
     real = pb.apply_painted

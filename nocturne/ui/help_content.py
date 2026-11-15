@@ -390,7 +390,7 @@ _TOPIC_LIST = (
        "<p><b>Margin</b> keeps the sky samples one or two boxes away from your object, "
        "so the faint glow around a nebula is not taken for sky and removed with the "
        "gradient. It grows from the object and from your Nebula paint, never from a "
-       "single bright star, and your Sky paint always counts. <b>None</b> uses every "
+       "single bright star, and a box you painted mostly with Sky stays sky. <b>None</b> uses every "
        "box the selection calls sky; on a frame that is mostly nebula, Nocturne uses "
        "a smaller margin if the larger one would leave too little sky.</p>"
        "<p>After Apply the main canvas stretches the corrected picture afresh for "

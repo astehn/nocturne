@@ -694,3 +694,24 @@ def test_margin_reaches_the_auto_mask_and_the_preview(qtbot, monkeypatch):
     expected = BackgroundStep(None).apply(dlg._base, dlg.option())
     assert dlg.option()["margin"] == 1
     assert np.array_equal(dlg._result.data, expected.data)
+
+
+def test_clicking_the_chosen_margin_again_reruns_nothing(qtbot, monkeypatch):
+    dlg = _open(qtbot)
+    runs = []
+    monkeypatch.setattr(dlg, "_edited", lambda: runs.append(1))
+    dlg.margin_btns[1].click()          # already the default
+    assert runs == []
+    dlg.margin_btns[2].click()
+    assert runs == [1]
+
+
+def test_undo_waits_while_apply_is_fitting(qtbot):
+    dlg = _open(qtbot)
+    cx, cy = _centre(dlg)
+    _drag(dlg.view, [(cx, cy), (cx + 20, cy)])
+    before = dlg.option()["strokes"]
+    dlg._applying = True
+    dlg.undo_action.trigger()
+    assert dlg.option()["strokes"] == before
+    dlg._applying = False
