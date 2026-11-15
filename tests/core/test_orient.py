@@ -88,3 +88,17 @@ def test_the_old_solution_is_left_alone():
     before = old.to_header_string()
     orient_wcs(old, "left", (40, 60))
     assert old.to_header_string() == before
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_a_box_on_the_turned_picture_maps_back_to_the_same_pixels(op):
+    from nocturne.core.orient import box_before
+    h, w = 40, 60
+    rng = np.random.default_rng(5)
+    a = rng.random((h, w)).astype(np.float32)
+    img = AstroImage(np.repeat(a[..., None], 3, 2))
+    turned = orient_image(img, op).data[..., 0]
+    t, b, l, r = 3, 17, 5, 29                       # a box drawn on the turned picture
+    t0, b0, l0, r0 = box_before((t, b, l, r), op, (h, w))
+    region = AstroImage(np.repeat(a[t0:b0, l0:r0, None], 3, 2))
+    assert np.array_equal(orient_image(region, op).data[..., 0], turned[t:b, l:r])

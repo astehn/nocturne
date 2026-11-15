@@ -70,3 +70,17 @@ def orient_wcs(wcs, op: str, shape: tuple[int, int]):
     new.pixel_shape = (h, w) if op in ("right", "left") else (w, h)
     new.wcs.set()
     return new
+
+
+def box_before(box, op: str, shape: tuple[int, int]):
+    """A crop box (top, bottom, left, right; bottom/right exclusive) drawn on
+    the turned picture, in the picture before the turn; ``shape`` is (h, w)
+    before it. The Crop stage draws on the picture you see but crops the one
+    before every late step (2026-11-15 review)."""
+    t, b, l, r = box
+    A, off = (np.array(v, float) for v in _old_from_new(op, *shape))
+    corners = [A @ np.array([x, y], float) + off for x in (l, r - 1) for y in (t, b - 1)]
+    xs = [c[0] for c in corners]
+    ys = [c[1] for c in corners]
+    return (int(round(min(ys))), int(round(max(ys))) + 1,
+            int(round(min(xs))), int(round(max(xs))) + 1)
