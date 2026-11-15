@@ -71,7 +71,10 @@ PROCESSING_ORDER = [
 # trim must invalidate a plate solve exactly as a crop does. It is deliberately
 # NOT named "Crop" so the provenance report can tell the two apart, and so
 # _has_crop keeps meaning "the user cropped before processing".
-GEOMETRY_NAMES = ("Crop", "Rotate", "Flip H", "Flip V", "Trim")
+# "Rotate / Flip" is the finishing turn (core/orient.py), appended like Trim and
+# named apart from the Crop stage's Rotate / Flip H / Flip V for the same reasons.
+ORIENT_NAME = "Rotate / Flip"
+GEOMETRY_NAMES = ("Crop", "Rotate", "Flip H", "Flip V", "Trim", ORIENT_NAME)
 # Steps Nocturne no longer has, which an OLD project's history can still hold —
 # restored from their cached pixels like any cached step. Linear Denoise ran on
 # the linear stack straight after Crop, ahead of everything in PROCESSING_ORDER,

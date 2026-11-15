@@ -10,7 +10,7 @@ from tests.ui.test_main_window import _make_fits, _window
 
 PINNED = ("Open Image", "Open Project", "Save Project", "Settings", "Auto Enhance",
           "Undo", "Redo", "Reset", "Before/After", "Fit", "100%")
-FIRST_TO_GO = ["Batch…", "Save Recipe", "Share", "Upscale Crop", "Trim",
+FIRST_TO_GO = ["Batch…", "Save Recipe", "Share", "Upscale Crop", "Rotate / Flip", "Trim",
                "Starless Levels…", "Star Spikes…", "Colour Balance", "Narrowband…",
                "Plate Solve", "Combine…", "Ha/OIII…", "Stack…"]
 
@@ -123,7 +123,7 @@ def test_the_bar_does_not_change_between_steps(qtbot, tmp_path, width, style):
     not show."""
     win = _win(qtbot, tmp_path, width, style)
     win.open_fits(_make_fits(tmp_path)); _settle(qtbot, win)
-    assert win._overflow.hidden and len(win._overflow.hidden) < 13, "precondition: a split bar"
+    assert win._overflow.hidden and len(win._overflow.hidden) < len(FIRST_TO_GO), "precondition: a split bar"
 
     def snap():
         return ([a.text() for a in win._overflow.hidden],

@@ -1611,6 +1611,27 @@ _t("upscale", "Upscale Crop",
        "<p>The crop is applied before the enlargement, so a tighter box is faster and no less "
        "detailed. Cropping afterwards in the new project throws away work already done.</p>"),
 
+    _t("rotate_flip", "Rotate / Flip",
+       "Turn or flip a finished image without losing your edit.",
+       "<h4>What it does</h4>"
+       "<p>Turns the picture a quarter or half turn, or mirrors it, at any point in your "
+       "edit. The <b>Crop</b> step has Rotate and Flip buttons too, but they sit at the start "
+       "of the process, so using them on a finished picture discards every step you have "
+       "done since. This one adds a step at the end of your history instead, like "
+       "<b>Trim</b>, so the whole edit survives and undo takes it back.</p>"
+       "<h4>How to use it</h4>"
+       "<p>Click <b>Rotate / Flip</b> in the toolbar and choose <b>Rotate 90\u00b0 right</b>, "
+       "<b>Rotate 90\u00b0 left</b>, <b>Rotate 180\u00b0</b>, <b>Flip horizontal</b> or "
+       "<b>Flip vertical</b>. It happens at once; press \u2318Z to take it back.</p>"
+       "<h4>Tips</h4>"
+       "<p>It works before the stretch too: turning a picture only moves its pixels, so no "
+       "step measures anything differently because of it.</p>"
+       "<p>If the picture is plate solved, the solution turns with it and the annotations "
+       "follow \u2014 no new solve needed. A solution that carries lens-distortion terms "
+       "cannot be turned exactly; then Nocturne asks you to solve again rather than draw "
+       "the labels in the wrong place.</p>"
+       "<p>A recipe does not record it: a turn belongs to one picture.</p>"),
+
     _t("trim", "Trim",
        "Cut the edges off a finished image without losing your edit.",
        "<h4>What it does</h4>"
@@ -2176,8 +2197,8 @@ _t("upscale", "Upscale Crop",
        "<p>One consequence worth knowing: two frames in a folder will come out with "
        "different black points. That is correct, not a fault \u2014 they had different "
        "noise floors.</p>"
-       "<p>Three steps cannot be recorded: <b>Star Spikes</b>, <b>Starless Levels</b> and "
-       "<b>Trim</b>. If any of them is in your history, Save Recipe stops first and names it — <i>this recipe can\u2019t "
+       "<p>Four steps cannot be recorded: <b>Star Spikes</b>, <b>Starless Levels</b>, "
+       "<b>Trim</b> and <b>Rotate / Flip</b>. If any of them is in your history, Save Recipe stops first and names it — <i>this recipe can\u2019t "
        "include\u2026</i> — and you choose whether to save the rest anyway. That is not a "
        "failure. Each is set by eye on one particular picture, and none means anything "
        "applied blind to a different frame. A <b>preset</b> does keep Star Spikes and Starless "
@@ -2244,7 +2265,8 @@ _t("upscale", "Upscale Crop",
        "Narrowband, Colour Balance, Star Spikes and Starless Levels, and each Enhancements "
        "button you pressed. It does "
        "<b>not</b> hold the crop, rotate or flip (every picture has its own framing), "
-       "<b>Trim</b>, <b>Share</b> or <b>Upscale Crop</b>, which are finishing touches for one "
+       "<b>Trim</b>, <b>Rotate / Flip</b>, <b>Share</b> or <b>Upscale Crop</b>, which are "
+       "finishing touches for one "
        "particular picture.</p>"
        "<p>A preset is a starting point, not a finished look. Every step it runs lands in your "
        "history as an ordinary step you can change or undo.</p>"
@@ -2348,7 +2370,7 @@ SECTIONS: tuple[HelpSection, ...] = (
     # help sat in TOPICS that no user could open. tests/ui/test_help_accuracy.py
     # now fails if a topic is unreachable.
     HelpSection("Tools", ("tools", "auto-enhance", "plate-solve", "star_spikes", "narrowband",
-                          "color_balance", "starless_levels", "trim")),
+                          "color_balance", "starless_levels", "trim", "rotate_flip")),
     HelpSection("Sharing & Projects", ("share", "upscale", "saved-projects", "provenance")),
     HelpSection("Stacking & Ha/OIII", ("stacking", "haoiii", "combine")),
     HelpSection("Presets, Recipes & Batch", ("presets", "recipes")),

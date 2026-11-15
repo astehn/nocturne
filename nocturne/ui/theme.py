@@ -67,8 +67,10 @@ QToolBar::separator {{ background: {BORDER}; width: 1px; margin: 4px 6px; }}
 /* 8 px sides, not 10: with text, the never-leave tools + More then fit a
    1280 window (measured 2026-09-26: ~20 px short at 10). */
 QToolBar QToolButton {{ padding: 6px 8px; border-radius: 8px; color: {TEXT_DIM}; }}
-/* Icons only (Settings ▸ General): tighter, so the whole bar fits at 1280. */
-QToolBar[iconsOnly="true"] QToolButton {{ padding: 6px 5px; }}
+/* Icons only (Settings ▸ General): tighter, so the whole bar fits at 1280.
+   4px sides since Rotate / Flip (2026-11-15): at 5px the bar needed 1161 of its
+   1140 px budget at 1280; at 4px 1111 (35 px buttons, was 37). */
+QToolBar[iconsOnly="true"] QToolButton {{ padding: 6px 4px; }}
 QToolBar QToolButton:hover {{ background: {BG_3}; color: {TEXT}; }}
 QToolBar QToolButton:pressed {{ background: {BORDER}; }}
 QToolBar QToolButton:checked {{ background: {BG_3}; color: {ACCENT}; }}

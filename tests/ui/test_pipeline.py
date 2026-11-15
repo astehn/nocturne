@@ -45,7 +45,7 @@ def test_geometry_names():
     belongs here for exactly that reason — deliberately not called "Crop", so
     _has_crop keeps meaning "cropped BEFORE processing"."""
     from nocturne.ui.pipeline import GEOMETRY_NAMES
-    assert GEOMETRY_NAMES == ("Crop", "Rotate", "Flip H", "Flip V", "Trim")
+    assert GEOMETRY_NAMES == ("Crop", "Rotate", "Flip H", "Flip V", "Trim", "Rotate / Flip")
 
 
 def test_remove_green_positioned_after_stretch():

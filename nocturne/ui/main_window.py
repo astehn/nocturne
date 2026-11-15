@@ -79,7 +79,7 @@ from .job_queue import JobQueue, StackJob
 from .jobs_indicator import JobsBar, JobsIndicator
 from .activity_panel import ActivityChannel, ActivityPanel
 from .log_panel import format_log_entry
-from .pipeline import ENHANCE_NAMES, GEOMETRY_NAMES, POST_STRETCH_IDS, PROCESSING_ORDER, STEP_NAME, names_before, next_enabled, path_stages, prev_enabled
+from .pipeline import ENHANCE_NAMES, GEOMETRY_NAMES, ORIENT_NAME, POST_STRETCH_IDS, PROCESSING_ORDER, STEP_NAME, names_before, next_enabled, path_stages, prev_enabled
 from ..core.levels import (AUTO_VERSION, ResolvedLevels, apply_levels, auto_black,
                            describe_offsets, new_levels_option, parse_levels_option,
                            resolve_levels)
@@ -3150,6 +3150,7 @@ class MainWindow(QMainWindow):
             "star-spikes": "#e089a0",
             "starless-levels": "#dd88a8",
             "trim": "#dd87b1",
+            "rotate-flip": "#db87bb",
             "upscale": "#d987c4",
             "share": "#d489d6",
             # repeat it on other data — warm amber. This was slate #7f8794 /
@@ -3209,6 +3210,20 @@ class MainWindow(QMainWindow):
         self._starless_levels_act.setEnabled(False)   # needs a stretched picture
         self._trim_act = tb.addAction(load_icon("trim", tint["trim"]), "Trim", self._trim)
         self._trim_act.setEnabled(False)   # gated on a stretched image (see _refresh)
+        # Rotate / Flip: a menu of five turns, appended like Trim (core/orient.py).
+        self._orient_act = tb.addAction(load_icon("rotate-flip", tint["rotate-flip"]),
+                                        "Rotate / Flip")
+        self._orient_act.setToolTip("Turn or flip the picture, keeping every step")
+        self._orient_menu = QMenu(self)
+        from ..core.orient import LABELS, OPS
+        for op in OPS:
+            text = LABELS[op]
+            text = text[0].upper() + text[1:] if op.startswith("flip") else f"Rotate {text}"
+            self._orient_menu.addAction(text, lambda _c=False, o=op: self._orient(o))
+        self._orient_act.setMenu(self._orient_menu)
+        tb.widgetForAction(self._orient_act).setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._orient_act.setEnabled(False)   # needs a picture (see _refresh)
         self._upscale_act = tb.addAction(load_icon("upscale", tint["upscale"]), "Upscale Crop", self._upscale)
         self._upscale_act.setEnabled(False)
         self._share_act = tb.addAction(load_icon("share", tint["share"]), "Share", self._share)
@@ -3260,7 +3275,8 @@ class MainWindow(QMainWindow):
         self._jobs_bar.setIconSize(tb.iconSize())
         self._overflow = ToolbarOverflow(
             tb, [batch_act, self._save_recipe_act, self._share_act, self._upscale_act,
-                 self._trim_act, self._starless_levels_act, spikes_act, self._cb_act,
+                 self._orient_act, self._trim_act, self._starless_levels_act, spikes_act,
+                 self._cb_act,
                  narrowband_act, self._solve_act, combine_act, haoiii_act, stack_act],
             self._more_btn, self._more_act,
             budget=lambda: self.width() - self._jobs_bar.minimumSizeHint().width(),
@@ -5888,7 +5904,7 @@ class MainWindow(QMainWindow):
             self._settings_act, self._tools_act,       # the latter also opens Settings
             self._auto_enhance_act, self._stack_act, self._haoiii_act,
             self._combine_act, self._narrowband_act, self._cb_act, self._spikes_act,
-            self._starless_levels_act, self._trim_act, self._upscale_act,
+            self._starless_levels_act, self._trim_act, self._orient_act, self._upscale_act,
             self._share_act, self._save_recipe_act, self._save_preset_act,
             self._batch_act,
             self._open_project_menu_act, self._save_project_menu_act,
@@ -7763,6 +7779,49 @@ class MainWindow(QMainWindow):
                                                      dims=(w, h)))
         self._refresh()
 
+    def _orient(self, op: str) -> None:
+        """Turn or flip the picture as it stands, keeping the whole edit.
+
+        APPENDS, like Trim: the Crop stage's Rotate / Flip go through
+        _apply_geometry, which jumps back to the front and discards every
+        processing step (his find, 2026-11-15, with a finished picture). A
+        fresh plate solve is turned with the picture instead of going stale: a
+        finished, noise-reduced frame often will not solve again."""
+        if self.project is None or self._busy:
+            return
+        from ..core.orient import LABELS, orient_image
+        self._clear_warning()
+        before = self.project.current()
+        shape = before.data.shape[:2]
+        fresh = self._solve is not None and self._solve[0] == self._solve_sig()
+        result = orient_image(before, op)
+        self.project.run_step(_PrecomputedStep(ORIENT_NAME, result), {"turn": op})
+        self._mark_dirty()
+        h, w = result.data.shape[:2]
+        self.log_panel.append_entry(format_log_entry(ORIENT_NAME, LABELS[op], None,
+                                                     dims=(w, h)))
+        if fresh:
+            self._turn_solve(op, shape)
+        self._refresh()
+
+    def _turn_solve(self, op: str, shape) -> None:
+        """Carry the solve over to the turned framing; left stale (today's
+        "solve again") when the solution cannot be turned exactly."""
+        import dataclasses
+        from ..core.catalog import objects_in_field
+        from ..core.orient import orient_wcs
+        _sig, res, _objs = self._solve
+        wcs = orient_wcs(res.wcs, op, shape)
+        if wcs is None:
+            return
+        h, w = self.project.current().data.shape[:2]
+        res = dataclasses.replace(res, wcs=wcs)
+        objs = objects_in_field(wcs, (h, w))
+        self._solve = (self._solve_sig(), res, objs)
+        if self.image_view._annotations is not None:
+            self._show_annotations(res, objs, keep_visibility=True)
+        self._refresh_object_list(res, objs)
+
     def _share(self) -> None:
         if self.project is None or self._busy:
             return
@@ -8876,6 +8935,9 @@ class MainWindow(QMainWindow):
         self._sync_history_actions()
         self._share_act.setEnabled(self.project is not None)
         self._upscale_act.setEnabled(self.project is not None)
+        # Any time, linear too: a turn moves pixels and changes no statistic an
+        # earlier step measured, so unlike Trim there is nothing to wait for.
+        self._orient_act.setEnabled(self.project is not None)   # busy: _busy_lock
         self._save_project_act.setEnabled(self.project is not None)
         # Trim is gated on the image being NON-LINEAR, not on reaching a stage.
         # Navigation is not state: you can click to a late stage on a linear image

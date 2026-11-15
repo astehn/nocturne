@@ -94,7 +94,7 @@ def test_linear_before_is_stretched_like_the_canvas(tmp_path):
 
 
 def test_geometry_names_come_from_pipeline():
-    assert GEOMETRY_NAMES == ("Crop", "Rotate", "Flip H", "Flip V", "Trim")
+    assert GEOMETRY_NAMES == ("Crop", "Rotate", "Flip H", "Flip V", "Trim", "Rotate / Flip")
 
 
 def test_a_step_recorded_after_the_snapshot_does_not_change_the_before(tmp_path):
