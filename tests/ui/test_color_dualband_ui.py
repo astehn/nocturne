@@ -23,7 +23,10 @@ def test_auto_enhance_on_lp_data_says_it_stepped_aside(qtbot, tmp_path):
     _crop(win)
     win._auto_enhance()
     out = win.output_panel.toPlainText()
-    assert "Auto-enhanced" in out and DUALBAND_MESSAGE in out, out
+    # The clause, not the whole sentence: this tiny frame has too few stars, so
+    # star balance falls back to sky and the "balanced on the stars" half is
+    # (rightly) dropped.
+    assert "Auto-enhanced" in out and DUALBAND_MESSAGE.split(";")[0] in out, out
 
 
 def test_auto_enhance_with_sky_balance_says_nothing_about_dual_band(qtbot, tmp_path):
@@ -32,7 +35,7 @@ def test_auto_enhance_with_sky_balance_says_nothing_about_dual_band(qtbot, tmp_p
     _crop(win)
     win._auto_enhance()
     out = win.output_panel.toPlainText()
-    assert "Auto-enhanced" in out and DUALBAND_MESSAGE not in out
+    assert "Auto-enhanced" in out and DUALBAND_MESSAGE.split(";")[0] not in out
 
 
 def test_busy_label_does_not_promise_a_calibration_that_will_step_aside(qtbot, tmp_path):

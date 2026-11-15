@@ -84,14 +84,9 @@ def sky_neutralize(data: np.ndarray) -> np.ndarray:
     medians) and, with no zero pixel, the identical arithmetic, so version 1
     output does not change. The border stays exactly 0.
     """
-    lum = data.mean(axis=2)
-    valid = data.max(axis=2) > 0
-    if not valid.any():
+    if not (data.max(axis=2) > 0).any():
         return np.clip(data, 0.0, 1.0)
-    mask = np.zeros(lum.shape, bool)
-    mask[valid] = _background_mask(lum[valid])
-    bg = np.array([float(np.median(data[..., c][mask])) for c in range(3)],
-                  dtype=np.float32)
+    bg = _sky_level(data)
     gain = (bg[1] / np.clip(bg, 1e-6, None)).astype(np.float32)
     return np.clip(data * gain, 0.0, 1.0)
 

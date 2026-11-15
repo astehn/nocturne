@@ -92,6 +92,10 @@ class ColorStep(Step):
                 # The photometric reason ends "— used star balance", which is no
                 # longer true: drop that clause rather than contradict it.
                 earlier = _USED_STAR.sub("", self.last_message).strip()
+                if self.stepped_aside:
+                    # The dual-band note ends "balanced on the stars instead",
+                    # which is just as untrue now.
+                    earlier = DUALBAND_MESSAGE.split(";")[0]
                 self.last_message = (f"{earlier} \u2014 star balance couldn't run "
                                      f"either ({why}) \u2014 used sky balance.")
             else:
@@ -170,7 +174,7 @@ class ColorStep(Step):
             return None
         except GaiaBadResponse as exc:
             self.last_message = (f"Gaia answered with something unreadable, most "
-                                 f"likely busy — used star balance. {exc}")
+                                 f"likely busy ({exc}) — used star balance.")
             return None
         except GaiaError as exc:
             # Catch-all for the base class and any future subclass. Without it a
