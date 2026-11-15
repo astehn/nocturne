@@ -172,3 +172,32 @@ def test_a_bordered_master_runs_star_balance():
     step = ColorStep()
     out = step.apply(AstroImage(d, is_linear=True, metadata={}), ColorSettings(method="star"))
     assert step.ran == "star" and np.median(out.data[:, 200:]) > 0.01
+
+
+def test_dualband_then_too_few_stars_does_not_claim_star_balance_ran():
+    """Leftover from the 2026-11-13 review: the dual-band note says "balanced on
+    the stars instead", so appending "star balance couldn't run either" made
+    the line contradict itself."""
+    step = ColorStep(astap=_FakeAstap(), gaia_query=lambda *a, **k: [])
+    step.apply(_stars(n=5, filt="LP"), ColorSettings(method="photometric"))
+    assert step.last_message == (
+        "Photometric colour isn't meaningful through a dual-band filter — star "
+        "balance couldn't run either (too few stars to balance on) — used sky balance.")
+
+
+def test_an_unreadable_gaia_answer_keeps_its_detail_in_brackets():
+    """The detail trailed the sentence ("— used star balance. not catalogue
+    data: …"); when star balance then failed too, removing that clause ran the
+    two sentences together ("most likely busy not catalogue data")."""
+    from nocturne.tools.gaia import GaiaBadResponse
+
+    def junk(*a, **k):
+        raise GaiaBadResponse("not catalogue data: <html>")
+    step = ColorStep(astap=_FakeAstap(), gaia_query=junk)
+    step.apply(_stars(), ColorSettings(method="photometric"))
+    assert step.last_message == ("Gaia answered with something unreadable, most likely "
+                                 "busy (not catalogue data: <html>) — used star balance.")
+    step.apply(_stars(n=5), ColorSettings(method="photometric"))
+    assert step.last_message.startswith(
+        "Gaia answered with something unreadable, most likely busy (not catalogue "
+        "data: <html>) — star balance couldn't run either")
