@@ -8,7 +8,7 @@ from ..core.autostretch import neutral_stretch_box
 from ..core.crop import CropParams, apply_crop_params
 from ..core.image import AstroImage
 from ..core.share import to_rgb8
-from ..ui.pipeline import GEOMETRY_NAMES  # pure module, no Qt
+from ..ui.pipeline import GEOMETRY_NAMES, ORIENT_NAME  # pure module, no Qt
 
 def _bounds(option):
     """(t, b, l, r) from a live CropParams or a reloaded bundle's dict, else None.
@@ -52,12 +52,24 @@ def before_image(project, position: int | None = None, token=None) -> AstroImage
                 replayed = False
                 break
             params = CropParams(bounds=b)  # never aspect: it is recorded, not applied
+        elif name == ORIENT_NAME:
+            from ..core.orient import params_for
+            try:
+                params = params_for(option.get("turn") if isinstance(option, dict) else None)
+            except ValueError:
+                replayed = False
+                break
         elif name == "Rotate":
             params = CropParams(rotate=90)
         elif name == "Flip H":
             params = CropParams(flip_h=True)
-        else:
+        elif name == "Flip V":
             params = CropParams(flip_v=True)
+        else:
+            # A geometry name this replay does not know: never guess one (an
+            # unknown name used to replay as Flip V).
+            replayed = False
+            break
         check()
         img = apply_crop_params(img, params)
     if replayed and tuple(img.data.shape[:2]) == tuple(project.shape_at(position)[:2]):

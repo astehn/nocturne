@@ -949,10 +949,12 @@ def test_recipes_help_lists_what_a_recipe_can_and_cannot_hold():
         "the taps are no longer captured; the help says they are"
 
     every = [(n, "") for n in list(_NAME_TO_STAGE) + list(ENHANCE_NAMES)
-             + ["Star Spikes", "Starless Levels", "Trim"]]
-    assert uncaptured_step_names(every) == ["Star Spikes", "Starless Levels", "Trim"], \
-        "the set of steps a recipe drops changed; the help names these three"
-    assert "<b>Star Spikes</b>, <b>Starless Levels</b> and <b>Trim</b>" in b
+             + ["Star Spikes", "Starless Levels", "Trim", "Rotate / Flip"]]
+    assert uncaptured_step_names(every) == ["Star Spikes", "Starless Levels", "Trim",
+                                            "Rotate / Flip"], \
+        "the set of steps a recipe drops changed; the help names these four"
+    assert ("<b>Star Spikes</b>, <b>Starless Levels</b>, <b>Trim</b> and "
+            "<b>Rotate / Flip</b>") in b
     assert "can’t include" in b
     assert "can't include" in _src("nocturne/ui/main_window.py"), \
         "Save Recipe no longer warns; the help promises it does"
@@ -2360,7 +2362,9 @@ def test_presets_help_names_exactly_what_is_left_out():
     b = _plain(_body("presets")).lower()
     for name in ("crop", "rotate", "flip", "trim", "share", "upscale crop"):
         assert name in b, name
-    assert {"Crop", "Rotate", "Flip H", "Flip V", "Trim"} == set(PRESET_EXCLUDED_NAMES)
+    assert "rotate / flip" in b
+    assert {"Crop", "Rotate", "Flip H", "Flip V", "Trim",
+            "Rotate / Flip"} == set(PRESET_EXCLUDED_NAMES)
 
 
 def test_presets_help_says_which_tools_recipes_cannot_carry():

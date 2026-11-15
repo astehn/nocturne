@@ -477,6 +477,7 @@ _DICT_PARAMS = {
     "AI Denoise": _nr_params,
     "Crop": _shape_params,
     "Trim": _shape_params,
+    "Rotate / Flip": lambda ser: [],     # the headline says it all
     "Stretch": _stretch_params,
     "Curves": _curves_params,
     "Narrowband": _narrowband_params,
@@ -507,6 +508,9 @@ def _headline(name: str, ser) -> str:
             return f"{ser['amount']} {linked}"
         if name == "Background" and ser.get("method") == "painted":
             return f"{ser.get('amount', '')}, painted"
+        if name == "Rotate / Flip":
+            from .orient import LABELS
+            return LABELS.get(ser.get("turn"), str(ser.get("turn", "")))
         if name == "Color":
             return _colour_headline(ser)
         if name == "Colour Balance":

@@ -79,7 +79,7 @@ from .job_queue import JobQueue, StackJob
 from .jobs_indicator import JobsBar, JobsIndicator
 from .activity_panel import ActivityChannel, ActivityPanel
 from .log_panel import format_log_entry
-from .pipeline import ENHANCE_NAMES, GEOMETRY_NAMES, POST_STRETCH_IDS, PROCESSING_ORDER, STEP_NAME, names_before, next_enabled, path_stages, prev_enabled
+from .pipeline import ENHANCE_NAMES, GEOMETRY_NAMES, ORIENT_NAME, POST_STRETCH_IDS, PROCESSING_ORDER, STEP_NAME, names_before, next_enabled, path_stages, prev_enabled
 from ..core.levels import (AUTO_VERSION, ResolvedLevels, apply_levels, auto_black,
                            describe_offsets, new_levels_option, parse_levels_option,
                            resolve_levels)
@@ -638,6 +638,9 @@ class MainWindow(QMainWindow):
         self._project_path: str | None = None   # current .nocturne bundle path, if saved/opened
         self._dirty = False   # True once the project has un-saved edits
         self._solve = None  # (sig, SolveResult, objects) once a plate-solve lands
+        # The one solve as it was before and after each Rotate / Flip, by framing
+        # signature, so Undo/Redo across a turn gets its annotations back.
+        self._turned_solves: dict = {}
         # The last gallery send: None, or {"key", "state": "sending"|"sent"|
         # "failed", "message"}. The rule: it applies to the exact VERSION that
         # was sent — `key` is _gallery_key(), the workspace generation plus the
@@ -2331,7 +2334,8 @@ class MainWindow(QMainWindow):
             resp = QMessageBox.question(
                 self, "Auto Enhance",
                 "This discards your current processing and re-runs Auto Enhance "
-                "from your cropped image. Your crop is kept. Continue?",
+                "from your cropped image. Your crop is kept."
+                + self._late_geometry_note(entries, kept) + " Continue?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel)
             if resp != QMessageBox.StandardButton.Yes:
@@ -2556,7 +2560,8 @@ class MainWindow(QMainWindow):
             resp = QMessageBox.question(
                 self, "Apply Preset",
                 f"This discards your current processing and applies the preset "
-                f"\u201c{p.name}\u201d to your cropped picture. Your crop is kept. Continue?",
+                f"\u201c{p.name}\u201d to your cropped picture. Your crop is kept."
+                + self._late_geometry_note(entries, kept) + " Continue?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel)
             if resp != QMessageBox.StandardButton.Yes:
@@ -2831,6 +2836,7 @@ class MainWindow(QMainWindow):
             self.solve_panel.set_state("stale")
             return   # framing changed (crop/rotate/flip) while solving — discard
         self._solve = (sig, res, objs)
+        self._turned_solves = {}   # a new solve: no turned copies of the old one
         self._solve_elapsed = self.elapsed_seconds()
         self._solve_freshness = "solved"
         from ..core.catalog import identify_target
@@ -2919,7 +2925,14 @@ class MainWindow(QMainWindow):
         if self.project is None or self._solve is None:
             self.solve_panel.set_state("not_solved")
             return
-        if self._solve[0] != self._solve_sig():
+        sig = self._solve_sig()
+        if self._solve[0] != sig and sig in self._turned_solves:
+            # Undo/Redo across a Rotate / Flip: the same solve, in this framing.
+            self._solve = self._turned_solves[sig]
+            if self.image_view._annotations is not None:
+                self._show_annotations(*self._solve[1:], keep_visibility=True)
+            self._refresh_object_list(*self._solve[1:])
+        if self._solve[0] != sig:
             self.solve_panel.set_state("stale")
             return
         self.solve_panel.set_state(self._solve_freshness or "cached")
@@ -3150,6 +3163,7 @@ class MainWindow(QMainWindow):
             "star-spikes": "#e089a0",
             "starless-levels": "#dd88a8",
             "trim": "#dd87b1",
+            "rotate-flip": "#db87bb",
             "upscale": "#d987c4",
             "share": "#d489d6",
             # repeat it on other data — warm amber. This was slate #7f8794 /
@@ -3209,6 +3223,20 @@ class MainWindow(QMainWindow):
         self._starless_levels_act.setEnabled(False)   # needs a stretched picture
         self._trim_act = tb.addAction(load_icon("trim", tint["trim"]), "Trim", self._trim)
         self._trim_act.setEnabled(False)   # gated on a stretched image (see _refresh)
+        # Rotate / Flip: a menu of five turns, appended like Trim (core/orient.py).
+        self._orient_act = tb.addAction(load_icon("rotate-flip", tint["rotate-flip"]),
+                                        "Rotate / Flip")
+        self._orient_act.setToolTip("Turn or flip the picture, keeping every step")
+        self._orient_menu = QMenu(self)
+        from ..core.orient import LABELS, OPS
+        for op in OPS:
+            text = LABELS[op]
+            text = text[0].upper() + text[1:] if op.startswith("flip") else f"Rotate {text}"
+            self._orient_menu.addAction(text, lambda _c=False, o=op: self._orient(o))
+        self._orient_act.setMenu(self._orient_menu)
+        tb.widgetForAction(self._orient_act).setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._orient_act.setEnabled(False)   # needs a picture (see _refresh)
         self._upscale_act = tb.addAction(load_icon("upscale", tint["upscale"]), "Upscale Crop", self._upscale)
         self._upscale_act.setEnabled(False)
         self._share_act = tb.addAction(load_icon("share", tint["share"]), "Share", self._share)
@@ -3260,7 +3288,8 @@ class MainWindow(QMainWindow):
         self._jobs_bar.setIconSize(tb.iconSize())
         self._overflow = ToolbarOverflow(
             tb, [batch_act, self._save_recipe_act, self._share_act, self._upscale_act,
-                 self._trim_act, self._starless_levels_act, spikes_act, self._cb_act,
+                 self._orient_act, self._trim_act, self._starless_levels_act, spikes_act,
+                 self._cb_act,
                  narrowband_act, self._solve_act, combine_act, haoiii_act, stack_act],
             self._more_btn, self._more_act,
             budget=lambda: self.width() - self._jobs_bar.minimumSizeHint().width(),
@@ -4305,6 +4334,7 @@ class MainWindow(QMainWindow):
         a live solve (re-solve to re-annotate) — it must never break opening the
         project's image itself."""
         self._solve = None
+        self._turned_solves = {}   # a new solve: no turned copies of the old one
         self._solve_freshness = None
         self._solve_elapsed = 0.0
         if not d or not d.get("wcs"):
@@ -4322,6 +4352,7 @@ class MainWindow(QMainWindow):
             # is kept: the panel then says it is out of date.
             sig = self._solve_sig() if self._saved_solve_fits(d, res.wcs) else _STALE_SOLVE_SIG
             self._solve = (sig, res, objs)
+            self._turned_solves = {}   # a new solve: no turned copies of the old one
             self._solve_freshness = "cached"   # a restored solution, not a fresh solve
         except Exception:
             self._solve = None   # degrade to "re-solve to re-annotate" — never raise
@@ -5083,9 +5114,9 @@ class MainWindow(QMainWindow):
             # dead the moment anyone trimmed. _stage_own_names deliberately does
             # NOT claim Trim for this stage, so it still appears as a named
             # casualty in the confirm — honest, because resetting the taps does
-            # cost you the trim.
+            # cost you the trim. A finishing Rotate / Flip is the same shape.
             return self._trailing_kept(
-                self.project.entries(), set(ENHANCE_NAMES) | {"Trim"})
+                self.project.entries(), set(ENHANCE_NAMES) | {"Trim", ORIENT_NAME})
         preceding = names_before(step_id)
         return self._leading_kept(self.project.entries(), preceding)
 
@@ -5828,6 +5859,7 @@ class MainWindow(QMainWindow):
         self._gallery_send = None
         self._exported_key = None
         self._solve = None
+        self._turned_solves = {}   # a new solve: no turned copies of the old one
         self._solve_freshness = None
         self._solve_elapsed = 0.0
         self.image_view.set_annotations(None)     # also hides the pill
@@ -5888,7 +5920,7 @@ class MainWindow(QMainWindow):
             self._settings_act, self._tools_act,       # the latter also opens Settings
             self._auto_enhance_act, self._stack_act, self._haoiii_act,
             self._combine_act, self._narrowband_act, self._cb_act, self._spikes_act,
-            self._starless_levels_act, self._trim_act, self._upscale_act,
+            self._starless_levels_act, self._trim_act, self._orient_act, self._upscale_act,
             self._share_act, self._save_recipe_act, self._save_preset_act,
             self._batch_act,
             self._open_project_menu_act, self._save_project_menu_act,
@@ -6179,6 +6211,8 @@ class MainWindow(QMainWindow):
         if self.project is None or self._busy:
             return False
         target = self._leading_kept(self.project.entries(), set(GEOMETRY_NAMES))
+        if params.bounds is not None:
+            params, shape = self._box_on_kept(params, shape, target)
         if not self._confirm_geometry(_GEOMETRY_LABEL.get(name, name), target):
             return False
         self.project.jump_back(target)
@@ -6195,6 +6229,45 @@ class MainWindow(QMainWindow):
         self._refresh()
         self._setup_crop_overlay()
         return True
+
+    @staticmethod
+    def _late_geometry_note(entries, kept) -> str:
+        """" A Trim made after processing goes too." when the discard takes a
+        finishing Trim or Rotate / Flip with it: "Your crop is kept" alone read
+        as if all framing survived (review 2026-11-15)."""
+        late = [n for n, _ in entries[kept:] if n in ("Trim", ORIENT_NAME)]
+        if not late:
+            return ""
+        names = list(dict.fromkeys(late))
+        verb = "goes" if len(names) == 1 else "go"
+        return f" Your {' and '.join(names)} made after processing {verb} too."
+
+    def _box_on_kept(self, params, shape, target):
+        """The Crop box is drawn on the picture you see, but the crop lands on
+        state `target`, before any late Trim or Rotate / Flip: walk the box
+        back through those, newest first (review 2026-11-15; Trim alone
+        already put a re-crop off by its offset). A Trim recorded before it
+        kept its bounds (2026-10-17) cannot be walked back; the box then goes
+        on as drawn, as it always did."""
+        from ..core.orient import box_before
+        from ..history.before_image import _bounds
+        box, quarter = params.bounds, 0
+        entries = self.project.entries()
+        for i in range(len(entries) - 1, target - 1, -1):
+            name, option = entries[i]
+            if name == "Trim":
+                b = _bounds(option)
+                if b is None:
+                    return params, shape
+                box = (box[0] + b[0], box[1] + b[0], box[2] + b[2], box[3] + b[2])
+            elif name == ORIENT_NAME and isinstance(option, dict):
+                turn = option.get("turn")
+                box = box_before(box, turn, self.project.shape_at(i)[:2])
+                quarter += turn in ("right", "left")
+        if quarter % 2 and shape and ":" in shape:
+            from ..core.crop import turned
+            shape = turned(shape)          # a 4:5 box on the turned picture is 5:4 here
+        return dataclasses.replace(params, bounds=box), shape
 
     def _rotate(self) -> None:
         self._apply_geometry("Rotate", CropParams(rotate=90))
@@ -7644,6 +7717,10 @@ class MainWindow(QMainWindow):
         special case — it falls straight through to the `return sid` below."""
         if not name:
             return None
+        if name == ORIENT_NAME:
+            # A toolbar tool like Narrowband: Undo of a finishing turn stays
+            # put instead of dropping you on the Crop stage (review 2026-11-15).
+            return None
         if name in GEOMETRY_NAMES:
             return "crop"
         if name in ENHANCE_NAMES:
@@ -7762,6 +7839,51 @@ class MainWindow(QMainWindow):
         self.log_panel.append_entry(format_log_entry("Trim", shape_label(shape), None,
                                                      dims=(w, h)))
         self._refresh()
+
+    def _orient(self, op: str) -> None:
+        """Turn or flip the picture as it stands, keeping the whole edit.
+
+        APPENDS, like Trim: the Crop stage's Rotate / Flip go through
+        _apply_geometry, which jumps back to the front and discards every
+        processing step (his find, 2026-11-15, with a finished picture). A
+        fresh plate solve is turned with the picture instead of going stale: a
+        finished, noise-reduced frame often will not solve again."""
+        if self.project is None or self._busy:
+            return
+        from ..core.orient import LABELS, orient_image
+        self._clear_warning()
+        before = self.project.current()
+        shape = before.data.shape[:2]
+        fresh = self._solve is not None and self._solve[0] == self._solve_sig()
+        result = orient_image(before, op)
+        self.project.run_step(_PrecomputedStep(ORIENT_NAME, result), {"turn": op})
+        self._mark_dirty()
+        h, w = result.data.shape[:2]
+        self.log_panel.append_entry(format_log_entry(ORIENT_NAME, LABELS[op], None,
+                                                     dims=(w, h)))
+        if fresh:
+            self._turn_solve(op, shape)
+        self._refresh()
+
+    def _turn_solve(self, op: str, shape) -> None:
+        """Carry the solve over to the turned framing; left stale (today's
+        "solve again") when the solution cannot be turned exactly."""
+        import dataclasses
+        from ..core.catalog import objects_in_field
+        from ..core.orient import orient_wcs
+        _sig, res, _objs = self._solve
+        wcs = orient_wcs(res.wcs, op, shape)
+        if wcs is None:
+            return
+        h, w = self.project.current().data.shape[:2]
+        self._turned_solves[_sig] = self._solve
+        res = dataclasses.replace(res, wcs=wcs)
+        objs = objects_in_field(wcs, (h, w))
+        self._solve = (self._solve_sig(), res, objs)
+        self._turned_solves[self._solve[0]] = self._solve
+        if self.image_view._annotations is not None:
+            self._show_annotations(res, objs, keep_visibility=True)
+        self._refresh_object_list(res, objs)
 
     def _share(self) -> None:
         if self.project is None or self._busy:
@@ -8876,6 +8998,9 @@ class MainWindow(QMainWindow):
         self._sync_history_actions()
         self._share_act.setEnabled(self.project is not None)
         self._upscale_act.setEnabled(self.project is not None)
+        # Any time, linear too: a turn moves pixels and changes no statistic an
+        # earlier step measured, so unlike Trim there is nothing to wait for.
+        self._orient_act.setEnabled(self.project is not None)   # busy: _busy_lock
         self._save_project_act.setEnabled(self.project is not None)
         # Trim is gated on the image being NON-LINEAR, not on reaching a stage.
         # Navigation is not state: you can click to a late stage on a linear image
@@ -8926,7 +9051,7 @@ class MainWindow(QMainWindow):
         for sid, name in STEP_NAME.items():
             if name in applied:
                 done.add(sid)
-        if any(g in applied for g in GEOMETRY_NAMES):
+        if any(g in applied for g in GEOMETRY_NAMES if g != ORIENT_NAME):
             done.add("crop")
         if any(e in applied for e in ENHANCE_NAMES):
             done.add("enhancements")

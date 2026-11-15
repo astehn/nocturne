@@ -29,8 +29,9 @@ _CALL = re.compile(r"(?:_PrecomputedStep|record_precomputed)\(\s*([^,()\n]+),")
 
 # The non-literal names main_window records, and the table each one is drawn
 # from: STEP_NAME[stage_id] (STEP_NAME), op (an Enhancements tap, ENHANCE_NAMES),
-# name (_apply_geometry: GEOMETRY_NAMES; _record_auto_run: STEP_NAME and taps).
-_KNOWN_EXPRESSIONS = {"STEP_NAME[stage_id]", "op", "name"}
+# name (_apply_geometry: GEOMETRY_NAMES; _record_auto_run: STEP_NAME and taps),
+# ORIENT_NAME (the finishing Rotate / Flip, in GEOMETRY_NAMES).
+_KNOWN_EXPRESSIONS = {"STEP_NAME[stage_id]", "op", "name", "ORIENT_NAME"}
 
 
 def _recordable_names() -> set[str]:
@@ -56,6 +57,7 @@ SAMPLES = {
              {"aspect": "4:5", "rotate": 0, "flip_h": False, "flip_v": False,
               "bounds": [698, 2985, 175, 2005], "source_size": [2180, 3683]},
              {"aspect": "Picture", "rotate": 0, "flip_h": False, "flip_v": False}, ""],
+    "Rotate / Flip": [{"turn": t} for t in ("right", "left", "180", "flip_h", "flip_v")],
     "Trim": [{"aspect": "16:9", "bounds": [2, 40, 3, 70], "source_size": [80, 50]},
              {"aspect": "16:9"}, {"aspect": "Picture"}, ""],
     "Background": ["strong", "light"],
