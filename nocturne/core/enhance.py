@@ -118,8 +118,11 @@ def dark_structure_layers(starless: AstroImage, stars: AstroImage,
 
     On the whole frame its radius-10 local contrast also hit star halos and
     edges, which sit in the same 0.04-0.60 band as the dust it is meant for
-    (his report, 2026-11-26). With the stars taken out first there is nothing
-    of theirs for it to find."""
+    (his report, 2026-11-26). With the stars taken out first, the stars
+    themselves are out of its reach. How much faint outer halo goes with them
+    is the splitter's business: StarXTerminator and StarNet2 take the halo, the
+    free split only what its star mask covers, so on that path some halo can
+    still be touched (unmeasured on real captures)."""
     out = dark_structure(starless, amount=amount, radius=radius)
     return _screen_back(out.data, stars, starless)
 

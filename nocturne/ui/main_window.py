@@ -6171,8 +6171,8 @@ class MainWindow(QMainWindow):
         threshold mask, so they share one path.
 
         Star Colour lifts saturation on the STARS layer; Sharpen Nebulosity
-        and Dark Structure work on the STARLESS one. Both screen the untouched other layer back, so
-        each affects exactly one and never the other — which is the entire reason
+        and Dark Structure work on the STARLESS one. Each screens the untouched other layer
+        back, so it affects exactly one and never the other — which is the entire reason
         sharpening is safe here. Sharpening a stretched frame globally rings the
         stars, and taking them out first removes that failure mode rather than
         warning about it.

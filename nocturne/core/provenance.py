@@ -759,7 +759,7 @@ _WHOLE_UNRECORDED = ("not recorded — the stars were separated by StarXTerminat
 _MASK_UNRECORDED = ("not recorded — the stars were separated by StarXTerminator or "
                     "StarNet2 if one was set up; otherwise it worked inside a star mask")
 # Steps whose engine the history does not record, with what can honestly be
-# said instead. The star steps are core.receipt's SPLIT_STAGES plus the two
+# said instead. The star steps are core.receipt's SPLIT_STAGES plus the
 # Enhancements taps that split (steps/enhance_step._LAYERED).
 _UNRECORDED = {"Deconvolution": _DECONV_UNRECORDED,
                "Narrowband": _WHOLE_UNRECORDED, "Colour Balance": _WHOLE_UNRECORDED,
