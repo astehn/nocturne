@@ -61,17 +61,12 @@ def apply_recipe(base, recipe: Recipe, settings, *, bg_runner=run_cli, rc_runner
             raise ValueError(sid)
         option = deserialize_option(sid, step["option"])
         if sid == "enhance":
-            from .core.enhance import (ENHANCE_OPS, sharpen_nebulosity_layers,
-                                       star_colour_layers)
+            from .core.enhance import ENHANCE_OPS, LAYERED_OPS as layered
             op = option
-            # Two taps work on the SPLIT layers rather than the whole frame:
-            # Star Colour lifts saturation on the stars, Sharpen Nebulosity
-            # sharpens the starless layer. Neither is in ENHANCE_OPS, so both
-            # need the split here — Sharpen Nebulosity was missing, and adding
-            # it to the recipe registry without this branch would have turned
-            # "this tap cannot be saved" into a KeyError mid-batch.
-            layered = {"Star Colour": star_colour_layers,
-                       "Sharpen Nebulosity": sharpen_nebulosity_layers}
+            # The split taps work on the SPLIT layers rather than the whole
+            # frame and are not in ENHANCE_OPS, so they need the split here —
+            # Sharpen Nebulosity was once missing, and that turned "this tap
+            # cannot be saved" into a KeyError mid-batch.
             if op in layered:
                 from .core.starless import split_stars
                 starless, stars = split_stars(img)     # free split in batch (per spec)

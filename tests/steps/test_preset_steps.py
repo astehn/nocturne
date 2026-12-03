@@ -25,7 +25,8 @@ def test_a_plain_tap_equals_the_in_app_tap(op):
 
 
 @pytest.mark.parametrize("op,fn", [("Star Colour", "star_colour_layers"),
-                                   ("Sharpen Nebulosity", "sharpen_nebulosity_layers")])
+                                   ("Sharpen Nebulosity", "sharpen_nebulosity_layers"),
+                                   ("Dark Structure", "dark_structure_layers")])
 def test_a_split_tap_uses_the_split_layers(op, fn):
     import nocturne.core.enhance as enh
     from nocturne.core.starless import split_stars

@@ -486,6 +486,7 @@ _DICT_PARAMS = {
     # A tap has no settings; its record names only the splitter (Engines).
     "Star Colour": lambda ser: [],
     "Sharpen Nebulosity": lambda ser: [],
+    "Dark Structure": lambda ser: [],
 }
 
 
@@ -769,7 +770,8 @@ _UNRECORDED = {"Deconvolution": _DECONV_UNRECORDED,
 _STAGE_OF = {"Saturation": "saturation", "Star Reduction": "star_reduction"}
 # The two split taps record the splitter that ran since 2026-10-17
 # (steps/enhance_step.tap_record), in splitter_name's words.
-_SPLIT_TAPS = ("Star Colour", "Sharpen Nebulosity")
+# Dark Structure since 2026-12-03; an older record of it is "" and split nothing.
+_SPLIT_TAPS = ("Star Colour", "Sharpen Nebulosity", "Dark Structure")
 _SPLITTER_NAMES = {"StarX": "StarXTerminator", "StarNet2": "StarNet2",
                    "free": "Nocturne (built-in star split)"}
 

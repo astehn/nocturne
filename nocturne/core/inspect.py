@@ -313,6 +313,13 @@ CLIP_MARK_OFF = 60       # one that is not — dark enough to read as absent
 # that actually happens. Amber sits outside the shadow palette, so the two can
 # never be read as each other.
 CLIP_HIGHLIGHT = (255, 160, 0)
+# The shadow view's ground. Photoshop's is pure white, and in Nocturne's dark
+# window that was blinding (his report, 2026-11-21). Light enough to still read
+# as "the white view", dark enough not to glare. It is also the ceiling of a
+# lit channel wherever a mark shares a preview block with the ground (the MINIMUM
+# reduction in clip_overlay), so it must stay well above CLIP_MARK_OFF for a
+# one-channel mark to keep its colour.
+CLIP_LO_GROUND = 200
 
 
 def paint_clipping(rgb: np.ndarray, out: np.ndarray | None = None,
@@ -468,7 +475,7 @@ def clip_overlay(rgb: np.ndarray, shape: tuple[int, int],
         # broadcast error that names neither the caller nor the cause.
         raise ValueError("clip_overlay needs an H x W x 3 uint8 array; "
                          f"got shape {rgb.shape}")
-    ground = np.uint8(255) if end == "lo" else np.uint8(0)
+    ground = np.uint8(CLIP_LO_GROUND) if end == "lo" else np.uint8(0)
     out = paint_clipping(rgb, np.full_like(rgb, ground), baseline=baseline, end=end)
     h, w = shape
     src_h, src_w = out.shape[:2]
