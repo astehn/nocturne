@@ -86,11 +86,21 @@ def _code_only(text: str) -> str:
     return "\n".join(l for l in text.splitlines() if not l.strip().startswith("//"))
 
 
+# Since 2026-11-15 a report is a card, rendered in admin/_reports.php; the
+# session log goes through its nocturne_report_log helper.
+REPORTS = SITE / "admin" / "_reports.php"
+
+
 def _session_cell() -> str:
-    """The Session column's markup — the branch that renders a stored log."""
-    src = ADMIN.read_text(encoding="utf-8")
+    """The markup that renders a stored session log: the card's diag_log
+    branch plus the helper it calls."""
+    src = REPORTS.read_text(encoding="utf-8")
     start = src.index("if (!empty($r['diag_log']))")
-    return _code_only(src[start:src.index("from the website", start)])
+    branch = src[start:src.index("} elseif", start)]
+    fn = src.index("function nocturne_report_log(")
+    helper = src[fn:src.index("function nocturne_report_card(", fn)]
+    assert "nocturne_report_log('Session', (string)$r['diag_log']" in branch
+    return _code_only(branch + helper)
 
 
 def test_the_log_is_never_offered_as_a_file():
@@ -116,7 +126,7 @@ def test_the_reader_moves_the_log_as_TEXT_never_as_MARKUP():
 
 
 def test_the_stored_log_is_escaped_where_it_is_rendered():
-    assert "<pre class=\"full\" hidden><?= h($r['diag_log']) ?></pre>" in _session_cell()
+    assert "<pre class=\"full\" hidden>' . h($text) . '</pre>" in _session_cell()
 
 
 def test_the_preview_shows_the_summary_not_the_session():
@@ -124,4 +134,4 @@ def test_the_preview_shows_the_summary_not_the_session():
     from the helper, which stops at the first timestamped line — pasting the
     log's first N lines straight into the cell would spill the session into
     every row and undo the reason the reader exists."""
-    assert "nocturne_diag_preview($r['diag_log'])" in _session_cell()
+    assert "nocturne_diag_preview($text)" in _session_cell()
