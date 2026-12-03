@@ -2,6 +2,22 @@
 
 All notable changes to Nocturne. This project uses [semantic versioning](https://semver.org/); while pre-1.0, minor versions add features.
 
+## [0.59.0] — 2026-12-03
+
+Turn or flip a finished picture without starting over, plus finer control in the painted background.
+
+### Added
+- Rotate / Flip on the toolbar turns a picture 90° right, 90° left or 180°, or flips it horizontally or vertically, at any point, and keeps every step you have made. Before, the only turn was in the Crop stage, and it threw all your processing away. A plate solution and its annotations turn with the picture.
+- Background › Paint mask: Undo and Redo for strokes (Cmd+Z / Shift+Cmd+Z). Clear all can be undone in one step.
+- Background › Paint mask: a Margin setting (None / 1 / 2) keeps sky samples off the edge of the nebula, so its faint outer glow is not removed as gradient. New paintings start at 1; older projects are unchanged.
+
+### Changed
+- Enhancements › Dark Structure works with the stars taken out and puts them back untouched, so the stars themselves are not sharpened. Saved projects keep their old result.
+- Starless Levels › Show clipping: the shadow view sits on light grey instead of glaring white.
+
+### Fixed
+- Two Color step log lines contradicted themselves when star balance could not run on dual-band data, or when the Gaia catalogue answered with something unreadable.
+
 ## [0.58.0] — 2026-11-14
 
 Remove gradients without GraXpert by painting the sky yourself, save before/after videos for Reels and Shorts, and get star-based colour calibration.
