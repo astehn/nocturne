@@ -4,7 +4,7 @@ from PySide6.QtGui import QImage
 
 from nocturne.core.enhance import starless_levels_layers
 from nocturne.core.image import AstroImage
-from nocturne.core.inspect import CLIP_HIGHLIGHT, CLIP_MARK_OFF, CLIP_MARK_ON
+from nocturne.core.inspect import CLIP_HIGHLIGHT, CLIP_LO_GROUND, CLIP_MARK_OFF, CLIP_MARK_ON
 from nocturne.ui.curves_dialog import _PREVIEW_MAX
 from nocturne.ui.preview import qimage_to_rgb8, to_rgb8
 from nocturne.ui.starless_levels_dialog import _MODES, StarlessLevelsDialog
@@ -788,8 +788,9 @@ def test_dragging_the_black_handle_gives_a_white_ground_shadow_view(qtbot, polar
 
     assert dlg._clip_end() == "lo"
     rgb = qimage_to_rgb8(dlg.preview._after_pane.pixmap().toImage())
-    assert tuple(rgb[_BG]) == (255, 255, 255), "an unclipped pixel must be the white ground"
-    assert tuple(rgb[_HI]) == (255, 255, 255), \
+    grey = (CLIP_LO_GROUND,) * 3
+    assert tuple(rgb[_BG]) == grey, "an unclipped pixel must be the light grey ground"
+    assert tuple(rgb[_HI]) == grey, \
         "highlight clipping must not show on the shadow-only view"
 
 

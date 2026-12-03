@@ -25,6 +25,7 @@ def _engines(r: str) -> list[str]:
 def test_only_a_split_tap_records_and_only_what_ran():
     assert tap_record("Star Colour", "StarNet2") == {"ran": "StarNet2"}
     assert tap_record("Sharpen Nebulosity", "free") == {"ran": "free"}
+    assert tap_record("Dark Structure", "StarX") == {"ran": "StarX"}
     assert tap_record("Vibrance", "free") == ""
     assert tap_record("Star Colour", None) == ""
 

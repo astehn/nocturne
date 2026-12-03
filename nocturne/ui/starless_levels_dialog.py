@@ -631,7 +631,7 @@ class StarlessLevelsDialog(QDialog):
         """Which end the clipping view shows: whichever handle the user last
         DRAGGED, or None before either has been touched.
 
-        Photoshop flips the ground with the end being worked — white for the
+        Photoshop flips the ground with the end being worked — white (here a light grey) for the
         black point, black for the highlights — rather than showing both ends
         on one ground. Reading straight from `RangeHandles` rather than
         tracking a second copy here: it already has to know which handle moved
@@ -693,7 +693,7 @@ class StarlessLevelsDialog(QDialog):
         """
         end = self._clip_end()
         if end == "lo":
-            which = "Showing shadow clipping only, on a white ground — working the black point."
+            which = "Showing shadow clipping only, on a light grey ground — working the black point."
         elif end == "hi":
             which = "Showing highlight clipping only, on a black ground — working the white point."
         else:

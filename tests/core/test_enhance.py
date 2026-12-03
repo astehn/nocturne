@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from nocturne.core.image import AstroImage
 from nocturne.core.enhance import boost_hue, darken_sky, lighten_sky, soft_glow, vibrance, star_colour_layers, dark_structure
-from nocturne.core.enhance import starless_levels_layers
+from nocturne.core.enhance import starless_levels_layers, dark_structure_layers
 from skimage.color import rgb2hsv
 
 
@@ -91,20 +91,21 @@ def test_vibrance_protects_shadows_and_mono():
 
 def test_enhance_ops_registry_matches_enhance_names():
     # Every recipe-captured tap must be replayable, or batch KeyErrors at
-    # runtime. Two work on the SPLIT layers rather than the whole frame — Star
-    # Colour on the stars, Sharpen Nebulosity on the starless — so they are not
-    # in ENHANCE_OPS and are special-cased by callers instead. Drift-guard: a
+    # runtime. Some work on the SPLIT layers rather than the whole frame — Star
+    # Colour on the stars, Sharpen Nebulosity and Dark Structure on the
+    # starless — so they live in LAYERED_OPS, not ENHANCE_OPS. Drift-guard: a
     # future tap added to ENHANCE_NAMES but forgotten in both places fails here
     # structurally rather than only when someone runs a batch.
     from nocturne.ui.pipeline import ENHANCE_NAMES
-    from nocturne.core.enhance import ENHANCE_OPS
-    LAYERED = {"Star Colour", "Sharpen Nebulosity"}
+    from nocturne.core.enhance import ENHANCE_OPS, LAYERED_OPS
+    LAYERED = {"Star Colour", "Sharpen Nebulosity", "Dark Structure"}
+    assert set(LAYERED_OPS) == LAYERED
+    assert not set(LAYERED_OPS) & set(ENHANCE_OPS)
     assert set(ENHANCE_NAMES) - LAYERED == set(ENHANCE_OPS)
-    # ...and the layered pair really is handled where the frame-wide ops are not.
+    # ...and batch really reads the layered list rather than its own copy.
     from pathlib import Path
     batch_src = (Path(__file__).parents[2] / "nocturne" / "batch.py").read_text(encoding="utf-8")
-    for name in LAYERED:
-        assert f'"{name}":' in batch_src, f"{name} has no replay path in batch"
+    assert "LAYERED_OPS" in batch_src, "the split taps have no replay path in batch"
 
 
 def _plain_recombine(base_val, stars):
@@ -348,3 +349,40 @@ def test_metadata_and_linearity_come_from_the_starless_layer():
     out = starless_levels_layers(starless, stars)
     assert out.metadata["OBJECT"] == "M 16"
     assert out.is_linear is False
+
+
+# --- Dark Structure on the starless layer (2026-12-03) ------------------------
+
+def _halo_scene():
+    """A flat mid-grey starless layer and one soft star whose halo crosses
+    Dark Structure's 0.04-0.60 band — the halo is what the whole-frame op
+    used to sharpen."""
+    h = w = 64
+    yy, xx = np.mgrid[:h, :w]
+    star = 0.7 * np.exp(-((yy - 32) ** 2 + (xx - 32) ** 2) / (2 * 3.0 ** 2))
+    stars = np.repeat(star[..., None], 3, axis=2).astype(np.float32)
+    starless = np.full((h, w, 3), 0.12, np.float32)
+    return AstroImage(starless, is_linear=False), AstroImage(stars, is_linear=False)
+
+
+def test_dark_structure_layers_leaves_star_halos_alone():
+    sl, st = _halo_scene()
+    plain = _plain_recombine(sl.data, st.data)
+    out = dark_structure_layers(sl, st, amount=0.6).data
+    # A structureless starless layer has nothing to sharpen, so the result is
+    # the plain recombine: the star and its halo come back exactly as they were.
+    np.testing.assert_allclose(out, plain, atol=1e-6)
+    # Teeth: the old whole-frame op DOES move the halo of the same picture.
+    whole = dark_structure(AstroImage(plain.astype(np.float32), is_linear=False), amount=0.6).data
+    assert np.abs(whole - plain).max() > 0.005
+
+
+def test_dark_structure_layers_still_works_on_the_starless_dust():
+    rng = np.random.default_rng(1)
+    base = np.full((64, 64, 3), 0.25, np.float32)
+    base[:, 28:36] = 0.15                                  # a dust lane
+    sl = AstroImage(base, is_linear=False)
+    st = AstroImage(np.zeros_like(base), is_linear=False)
+    out = dark_structure_layers(sl, st, amount=0.6).data
+    np.testing.assert_allclose(out, dark_structure(sl, amount=0.6).data, atol=1e-6)
+    assert out[32, 32, 0] < 0.15 - 0.005                   # the lane deepened

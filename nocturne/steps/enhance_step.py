@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from ..core.enhance import ENHANCE_OPS, sharpen_nebulosity_layers, star_colour_layers
+from ..core.enhance import ENHANCE_OPS, LAYERED_OPS
 from ..core.image import AstroImage
 from ..history.step import Step
 from ..tools.base import run_cli
 from .star_split import resolve_star_split, splitter_name
 
-_LAYERED = {"Star Colour": star_colour_layers,
-            "Sharpen Nebulosity": sharpen_nebulosity_layers}
+_LAYERED = LAYERED_OPS
 
 # What a split tap records: the splitter that RAN ("StarX", "StarNet2" or
 # "free", splitter_name's words), under the key Noise Reduction uses for the
@@ -22,7 +21,7 @@ def tap_record(op: str, engine: str | None):
 
 
 class EnhanceTapStep(Step):
-    """One Enhancements tap, replayable by a runner. The two split taps take the
+    """One Enhancements tap, replayable by a runner. The split taps take the
     preferred splitter, as the in-app tap does (_enhance_with_star_split), not
     batch's always-free split, so a preset's tap matches a hand tap here."""
     name = "Enhancements"

@@ -30,8 +30,7 @@ from ..core import nr_models
 from ..core.crop import (
     FREE, CropParams, detect_content_bounds, shape_label, shape_ratio,
 )
-from ..core.enhance import (ENHANCE_OPS, sharpen_nebulosity_layers,
-                            star_colour_layers)
+from ..core.enhance import ENHANCE_OPS, LAYERED_OPS
 from ..core.share import to_rgb8 as share_to_rgb8
 from ..core.export import camera_cards, capture_cards, decimate_for_preview, jpeg_bytes, save_fits, save_png, save_tiff, _to_uint
 # The start page thumbnail saved inside a project: twice the card it is
@@ -6156,7 +6155,7 @@ class MainWindow(QMainWindow):
     def _enhance(self, op: str) -> None:
         if self.project is None or self._busy:
             return
-        if op in ("Star Colour", "Sharpen Nebulosity"):
+        if op in LAYERED_OPS:
             self._enhance_with_star_split(op)
             return
         result = ENHANCE_OPS[op](self.project.current())
@@ -6168,12 +6167,12 @@ class MainWindow(QMainWindow):
         self._refresh()
 
     def _enhance_with_star_split(self, op: str) -> None:
-        """The two taps that need a REAL star/starless split rather than a
+        """The taps that need a REAL star/starless split rather than a
         threshold mask, so they share one path.
 
         Star Colour lifts saturation on the STARS layer; Sharpen Nebulosity
-        sharpens the STARLESS one. Both screen the untouched other layer back, so
-        each affects exactly one and never the other — which is the entire reason
+        and Dark Structure work on the STARLESS one. Each screens the untouched other layer
+        back, so it affects exactly one and never the other — which is the entire reason
         sharpening is safe here. Sharpening a stretched frame globally rings the
         stars, and taking them out first removes that failure mode rather than
         warning about it.
@@ -6187,9 +6186,7 @@ class MainWindow(QMainWindow):
             # The tag rides back with the result: the line names the tool that
             # split, as a preset's run of the same tap does.
             starless, stars, tag = self._split_tagged(base)
-            if op == "Sharpen Nebulosity":
-                return sharpen_nebulosity_layers(starless, stars), tag
-            return star_colour_layers(starless, stars), tag
+            return LAYERED_OPS[op](starless, stars), tag
 
         def on_result(out) -> None:
             result, tag = out

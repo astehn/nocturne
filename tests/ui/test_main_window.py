@@ -937,6 +937,8 @@ def test_boost_gold_and_dark_structure_taps_add_steps(qtbot, tmp_path):
     win._enhance("Boost Gold")
     win._enhance("Dark Structure")
     assert win.project.position == before + 2
+    # Dark Structure splits, so its record names the splitter (never "").
+    assert win.project.entries()[-1] == ("Dark Structure", {"ran": "free"})
 
 
 def test_run_busy_clears_busy_when_on_result_raises(qtbot, tmp_path):

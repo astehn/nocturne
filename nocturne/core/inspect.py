@@ -313,6 +313,13 @@ CLIP_MARK_OFF = 60       # one that is not — dark enough to read as absent
 # that actually happens. Amber sits outside the shadow palette, so the two can
 # never be read as each other.
 CLIP_HIGHLIGHT = (255, 160, 0)
+# The shadow view's ground. Photoshop's is pure white, and in Nocturne's dark
+# window that was blinding (his report, 2026-11-21). Light enough to still read
+# as "the white view", dark enough not to glare. It is also the ceiling of a
+# lit channel wherever a mark shares a preview block with the ground (the MINIMUM
+# reduction in clip_overlay), so it must stay well above CLIP_MARK_OFF for a
+# one-channel mark to keep its colour.
+CLIP_LO_GROUND = 200
 
 
 def paint_clipping(rgb: np.ndarray, out: np.ndarray | None = None,
@@ -331,13 +338,13 @@ def paint_clipping(rgb: np.ndarray, out: np.ndarray | None = None,
     for byte what shipped before — every branch below is gated on `end` so the
     main window's live-preview path, which never passes it, cannot be touched.
     "lo" paints ONLY shadow (crushed) marks, for a caller that has filled `out`
-    with a WHITE ground. "hi" paints ONLY highlight (blown) marks, for a black
+    with a LIGHT ground (CLIP_LO_GROUND). "hi" paints ONLY highlight (blown) marks, for a black
     ground — the ground colour itself is the caller's choice, made by what it
     fills `out` with; this function only ever adds marks.
 
     The one deviation "lo" makes from the shared legend: an all-three-channels
     -dead pixel normally paints white (every channel lit), which is invisible
-    against a white ground and would read as "nothing here" for the pixel that
+    against the light ground and would read as "nothing here" for the pixel that
     is most completely gone. It paints BLACK there instead — legible, and what
     Photoshop's own threshold view shows for a fully clipped pixel. No other
     colour changes on either ground; a single dead channel still keeps its own
@@ -425,7 +432,7 @@ def clip_overlay(rgb: np.ndarray, shape: tuple[int, int],
                  baseline: ClipBaseline | None = None,
                  end: str | None = None) -> np.ndarray:
     """`paint_clipping` onto a solid field, reduced to `shape` with a MAXIMUM
-    (or, on a white ground, a MINIMUM) rather than an average.
+    (or, on the light ground, a MINIMUM) rather than an average.
 
     `baseline`, forwarded to `paint_clipping`, must be captured at the SAME
     shape as `rgb` (not `shape` — that is only the display target). A caller
@@ -434,7 +441,7 @@ def clip_overlay(rgb: np.ndarray, shape: tuple[int, int],
     misaligning if the shapes disagree.
 
     `end` mirrors `paint_clipping` — None (default) is a BLACK ground showing
-    both ends, byte for byte what shipped before. "lo" is a WHITE ground
+    both ends, byte for byte what shipped before. "lo" is a LIGHT grey ground
     showing shadow clipping alone (Photoshop's black-point threshold view);
     "hi" keeps the black ground but shows highlight clipping alone. The ground
     is a plain fill of `out` before painting, so `paint_clipping` never needs
@@ -442,7 +449,7 @@ def clip_overlay(rgb: np.ndarray, shape: tuple[int, int],
 
     The reduction has to flip with the ground. MAXIMUM is what preserves an
     isolated blown pixel against a black field — it is the brightest thing in
-    its block. On a WHITE ground the informative pixel is the DARK one: a lone
+    its block. On the LIGHT ground the informative pixel is the DARK one: a lone
     crushed mark surrounded by unmarked white neighbours would be washed back
     to white by a max reduction, so "lo" reduces with MINIMUM instead, and the
     padding fill has to match (255, not 0) or the trailing edge would read as
@@ -468,7 +475,7 @@ def clip_overlay(rgb: np.ndarray, shape: tuple[int, int],
         # broadcast error that names neither the caller nor the cause.
         raise ValueError("clip_overlay needs an H x W x 3 uint8 array; "
                          f"got shape {rgb.shape}")
-    ground = np.uint8(255) if end == "lo" else np.uint8(0)
+    ground = np.uint8(CLIP_LO_GROUND) if end == "lo" else np.uint8(0)
     out = paint_clipping(rgb, np.full_like(rgb, ground), baseline=baseline, end=end)
     h, w = shape
     src_h, src_w = out.shape[:2]

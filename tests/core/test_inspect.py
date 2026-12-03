@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from nocturne.core.inspect import (CLIP_HIGHLIGHT, CLIP_MARK_OFF, CLIP_MARK_ON,
+from nocturne.core.inspect import (CLIP_HIGHLIGHT, CLIP_LO_GROUND, CLIP_MARK_OFF, CLIP_MARK_ON,
                                    Sample, clip_overlay, paint_clipping, sample)
 
 
@@ -724,7 +724,7 @@ def test_a_white_ground_speck_survives_reduction_via_minimum():
     rgb[10, 10] = 0                       # one crushed pixel
     out = clip_overlay(rgb, (8, 8), end="lo")
     assert tuple(out[1, 1]) == (0, 0, 0), "the crushed speck was washed out by the white ground"
-    assert tuple(out[0, 0]) == (255, 255, 255), "a clean block must stay white"
+    assert tuple(out[0, 0]) == (CLIP_LO_GROUND,) * 3, "a clean block must stay the ground"
 
 
 def test_white_ground_padding_matches_the_ground_not_zero():
@@ -734,7 +734,7 @@ def test_white_ground_padding_matches_the_ground_not_zero():
     its real content."""
     rgb = np.full((65, 65, 3), 128, np.uint8)
     out = clip_overlay(rgb, (8, 8), end="lo")
-    assert tuple(out[7, 7]) == (255, 255, 255), \
+    assert tuple(out[7, 7]) == (CLIP_LO_GROUND,) * 3, \
         "the zero-padded trailing block was crushed by its own padding"
 
 
@@ -770,7 +770,7 @@ def test_the_overlay_covers_the_whole_image_at_any_display_size(src, dst):
     rgb = np.zeros((src[0], src[1], 3), np.uint8)
     out = clip_overlay(rgb, dst, end="lo")
     assert out.shape[:2] == dst
-    ground = np.all(out == 255, axis=2)
+    ground = np.all(out == CLIP_LO_GROUND, axis=2)
     assert not ground.any(), (
         f"{int(ground.all(axis=1).sum())} trailing rows and "
         f"{int(ground.all(axis=0).sum())} columns are untouched ground — "
@@ -832,3 +832,16 @@ def test_structural_channel_clipping_is_per_channel_and_agrees_with_the_worst():
 def test_structural_channel_clipping_of_nothing_is_empty():
     assert structural_channel_clipping(None) == ChannelClipping((), (), ())
     assert structural_channel_clipping(np.zeros((2, 2, 3), np.uint8)) == ChannelClipping((), (), ())
+
+
+def test_the_shadow_view_ground_is_light_grey_not_white():
+    """Pure white was blinding in the dark window (2026-11-21). Unclipped
+    pixels sit on the grey ground, and a one-channel mark sharing a preview
+    block with that ground still reads as its channel."""
+    assert 160 <= CLIP_LO_GROUND < 255
+    rgb = np.full((64, 64, 3), 128, np.uint8)
+    rgb[10, 10, 0] = 0                                   # red alone crushed
+    out = clip_overlay(rgb, (8, 8), end="lo")
+    assert tuple(out[0, 0]) == (CLIP_LO_GROUND,) * 3
+    r, g, b = (int(v) for v in out[1, 1])
+    assert r == CLIP_LO_GROUND and g == b == CLIP_MARK_OFF, (r, g, b)

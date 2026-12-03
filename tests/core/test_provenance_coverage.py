@@ -110,6 +110,8 @@ SAMPLES = {
     # The two split taps record the splitter (2026-10-17); "" before that.
     "Star Colour": [{"ran": "StarX"}, {"ran": "StarNet2"}, {"ran": "free"}, ""],
     "Sharpen Nebulosity": [{"ran": "free"}, ""],
+    # A split tap since 2026-12-03; "" before that.
+    "Dark Structure": [{"ran": "free"}, ""],
     "AI Denoise": ["medium", {"engine": "nr:v7", "level": "strong"}],
 }
 

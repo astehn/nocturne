@@ -111,6 +111,22 @@ def dark_structure(img: AstroImage, amount: float = 0.4, radius: float = 10.0) -
                       is_linear=img.is_linear, metadata=dict(img.metadata))
 
 
+def dark_structure_layers(starless: AstroImage, stars: AstroImage,
+                          amount: float = 0.4, radius: float = 10.0) -> AstroImage:
+    """Dark Structure on the STARLESS layer of a split, with the untouched
+    stars screened back.
+
+    On the whole frame its radius-10 local contrast also hit star halos and
+    edges, which sit in the same 0.04-0.60 band as the dust it is meant for
+    (his report, 2026-11-26). With the stars taken out first, the stars
+    themselves are out of its reach. How much faint outer halo goes with them
+    is the splitter's business: StarXTerminator and StarNet2 take the halo, the
+    free split only what its star mask covers, so on that path some halo can
+    still be touched (unmeasured on real captures)."""
+    out = dark_structure(starless, amount=amount, radius=radius)
+    return _screen_back(out.data, stars, starless)
+
+
 def star_colour_layers(starless: AstroImage, stars: AstroImage,
                        amount: float = 0.2) -> AstroImage:
     """Lift saturation on the STARS layer of a star/starless split, then screen
@@ -241,7 +257,13 @@ ENHANCE_OPS = {
     "Vibrance": lambda i: vibrance(i),
     "Darken Sky": darken_sky,
     "Lighten Sky": lighten_sky,
-    "Dark Structure": lambda i: dark_structure(i),
     "Soft Glow": lambda i: soft_glow(i),
 }
-# "Star Colour" is intentionally excluded — it needs a star split; callers handle it.
+# The taps that work on a star/starless split, excluded above because the
+# caller does the split. One list, so the app, a preset's replay, batch and the
+# provenance report cannot disagree about which taps split.
+LAYERED_OPS = {
+    "Star Colour": star_colour_layers,
+    "Sharpen Nebulosity": sharpen_nebulosity_layers,
+    "Dark Structure": dark_structure_layers,
+}

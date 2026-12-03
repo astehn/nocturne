@@ -325,13 +325,22 @@ def test_every_saveable_enhancement_can_actually_be_replayed():
     """The half that matters. Registering a tap in ENHANCE_NAMES without a
     replay path turns "this cannot be saved" into a KeyError mid-batch — worse
     than the warning it replaces, because the batch is already running."""
-    from nocturne.core.enhance import ENHANCE_OPS
+    # Runs each tap through batch itself: a source search for the name went
+    # stale the day batch started reading the shared LAYERED_OPS list.
+    import numpy as np
+    from nocturne.batch import apply_recipe
+    from nocturne.core.image import AstroImage
+    from nocturne.recipe import Recipe
+    from nocturne.settings import Settings
     from nocturne.ui.pipeline import ENHANCE_NAMES
-    from pathlib import Path
-    batch_src = (Path(__file__).parent.parent / "nocturne" / "batch.py").read_text(encoding="utf-8")
+    rng = np.random.default_rng(0)
+    img = AstroImage(rng.uniform(0.05, 0.5, (48, 48, 3)).astype(np.float32), is_linear=False)
     for name in ENHANCE_NAMES:
-        replayable = name in ENHANCE_OPS or f'"{name}":' in batch_src
-        assert replayable, f"{name!r} serialises into a recipe but batch cannot apply it"
+        r = Recipe(steps=[{"stage": "enhance", "option": name}])
+        try:
+            apply_recipe(img, r, Settings())
+        except KeyError:
+            pytest.fail(f"{name!r} serialises into a recipe but batch cannot apply it")
 
 
 # --- preflight: what will actually happen, before anything runs -------------
