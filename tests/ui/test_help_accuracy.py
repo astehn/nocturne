@@ -3157,3 +3157,60 @@ def test_glossary_hoo_green_is_made_from_both_gases():
     assert not np.allclose(g, o3), "green is OIII alone — the classic HOO the glossary says we do not do"
     _, g2, _ = nb._combine(ha * 0.5, o3, "HOO", 0.6, scnr=False)
     assert not np.allclose(g, g2), "green does not depend on Ha"
+
+
+# ---- Export regroup, gallery window, Signature (2026-12-06) -----------------
+
+def test_help_names_the_gallery_button_and_window_as_they_are():
+    from nocturne.ui import step_panels as sp
+    b = _plain(_body("export"))
+    assert "Send to the gallery…" in b
+    assert sp._GALLERY_WINDOW_TITLE in b
+    assert sp._GALLERY_SENT in b
+    for tid in h.TOPICS:
+        assert "Share to the gallery" not in h.topic(tid).body
+
+
+def test_help_describes_no_tick_for_the_gallery():
+    b = _plain(_body("export"))
+    gallery = b[b.index("Sharing it to the gallery"):b.index("How to use it")]
+    assert "no tick box" in gallery
+    for word in ("tick the", "Tick the", "ticked", "checkbox", "check box"):
+        assert word not in gallery
+
+
+def test_help_does_not_promise_a_greyed_gallery_button_before_any_export():
+    b = _plain(_body("export"))
+    gallery = b[b.index("Sharing it to the gallery"):b.index("How to use it")]
+    assert "Nothing about the gallery shows until you have exported" in gallery
+    assert "Last export" in gallery
+
+
+def test_export_help_covers_the_signature_controls_that_exist():
+    from nocturne.ui.signature_controls import SignatureControls  # noqa: F401
+    src = _src("nocturne/ui/signature_controls.py")
+    b = _plain(_body("export"))
+    sig = b[b.index("Put your own mark"):]
+    for ui in ("Signature", "Place", "Size", "Opacity", "Capture details"):
+        assert f'"{ui}"' in src, f"{ui} is not a control any more"
+        assert ui in sig, f"{ui} is not in the Export help"
+    assert "transparent PNG" in sig
+    assert "FITS and Layers exports are never signed" in sig
+    assert "Batch never signs" in sig
+    assert "starts off for each picture" in sig
+
+
+def test_export_help_describes_the_options_card_per_format():
+    from nocturne.ui.step_panels import _FORMAT_TILES
+    b = _plain(_body("export"))
+    assert "options card" in b
+    for label, _sub, _icon in _FORMAT_TILES:
+        assert label in b
+    assert "Burn annotations" in b and "plate-solved" in b
+
+
+def test_share_help_names_the_signature_switch_and_the_plate_clearance():
+    b = _plain(_body("share"))
+    assert "Signature" in b
+    assert "same settings" in b and "starts off each time" in b
+    assert "keeps clear of the title plate" in b and "greyed out" in b
