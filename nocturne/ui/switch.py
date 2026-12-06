@@ -65,6 +65,7 @@ class _ClickLabel(QLabel):
 def switch_row(label: str, switch: Switch) -> QWidget:
     """Label on the left, the switch on the right. Clicking the label toggles."""
     row = QWidget()
+    row.setObjectName("switchRow")     # theme: transparent inside a step card
     lay = QHBoxLayout(row)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.addWidget(_ClickLabel(label, switch), 1)
