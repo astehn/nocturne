@@ -2488,7 +2488,7 @@ def test_export_help_names_the_buttons_the_panel_has():
     # Burn annotations appears only once solved, and the help says when.
     assert "plate-solved" in b and "Burn annotations" in b
     mw = _src("nocturne/ui/main_window.py")
-    assert "burn_annotations.setVisible(solved)" in mw
+    assert "set_burn_available(solved)" in mw
     # Save as Preset… is on this step now.
     assert "Save as Preset…" in b
 
@@ -2508,9 +2508,10 @@ def test_export_help_gives_the_c2_order_and_what_the_extras_do_not_do():
     assert sp._GALLERY_HINT_WAIT in b
     assert "until this version of the picture has been exported" in b
     assert "See the gallery ↗" in b and "See the gallery ↗" in _src("nocturne/ui/step_panels.py")
-    # The heading, in the help's own case, and what the preset does not save.
-    assert "Optional — doesn't save your picture".upper() == sp._OPTIONAL_HEADING
-    assert "Optional — doesn't save your picture" in b
+    # The heading was removed 2026-12-06; the help no longer names it, and still
+    # says what the preset does not save.
+    assert not hasattr(sp, "_OPTIONAL_HEADING")
+    assert "Optional — doesn't save your picture" not in b
     assert "not the picture itself" in b
     mw = _src("nocturne/ui/main_window.py")
     assert "self._exported_key = self._gallery_key()" in mw.split("def _export_done")[1][:600]

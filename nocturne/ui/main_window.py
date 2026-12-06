@@ -8355,6 +8355,8 @@ class MainWindow(QMainWindow):
         import html
         from .step_panels import REVEAL_LABEL, export_description
         d = panel.desc_box
+        # The group holding the gallery button exists only for an exported picture.
+        panel.show_last_export(self._last_export is not None)
         if self._last_export is None:
             d.setText(export_description(None))
             d.setToolTip("")
@@ -8627,7 +8629,7 @@ class MainWindow(QMainWindow):
             # Shown only with a solve (2026-10-14): greyed-out it was one more
             # line on a panel Andreas found busy, and without a solve there
             # is nothing to burn.
-            new_panel.burn_annotations.setVisible(solved)
+            new_panel.set_burn_available(solved)
         new_panel.setMaximumWidth(RIGHT_PANE_MAX_W)   # keeps the pane, and so the
                                                      # canvas, a constant width
         self._side.set_panel(new_panel)

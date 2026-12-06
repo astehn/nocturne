@@ -313,6 +313,8 @@ QPushButton#pickPanel:focus {{ border-color: {ACCENT_HI}; }}
    calibration (measured 0.0004 of a level), so the panel that would discard it
    says so. Amber, not red — it is a real cost, not a mistake. */
 QLabel#pickCaveat {{ color: {WARNING}; font-size: 11px; }}
+/* Export's options card: what the chosen format supports, grouped. */
+QFrame#optionsCard {{ background: {BG_2}; border: 1px solid {RULE}; border-radius: 8px; }}
 QLabel#panelSectionLabel {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
 /* What a bipolar slider's two ends do (Levels' colour black points). */
 QLabel#sliderEnd {{ color: {TEXT_FAINT}; font-size: 11px; }}

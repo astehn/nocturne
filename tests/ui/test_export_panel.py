@@ -110,10 +110,13 @@ def test_the_space_note_is_the_short_one(qtbot):
 
 # --- notes that appear only when they matter ------------------------------------
 
-def test_burn_annotations_is_hidden_until_main_window_shows_it(qtbot):
+def test_burn_annotations_is_a_switch_hidden_until_main_window_offers_it(qtbot):
+    from nocturne.ui.switch import Switch
     p = _panel(qtbot)
+    assert isinstance(p.burn_annotations, Switch)
     assert not p.burn_annotations.isVisibleTo(p)
-    assert p.burn_annotations.text() == "Burn annotations (PNG)"
+    p.format_box.setCurrentText("PNG")
+    assert not p.burn_annotations.isVisibleTo(p), "PNG alone is not enough: not solved"
 
 
 def test_the_star_split_note_shows_only_for_layers_without_a_tool(qtbot):
@@ -215,15 +218,21 @@ def test_save_as_preset_is_no_longer_on_enhancements(qtbot):
 
 
 def test_the_order_top_to_bottom(qtbot):
-    """B1: Format, Colour space, note, Burn, split note, gallery, preset."""
+    """Format, options card (colour space, note, burn / split note), Last export
+    (Saved line, gallery), preset. Burn (PNG) and the split note (Layers) are
+    never up together, so the order is checked once for each."""
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", split_enabled=False)
-    p.format_box.setCurrentText("Starless + Stars (two TIFFs)")
-    p.burn_annotations.setVisible(True)
+    p.set_burn_available(True)
+    p.show_last_export(True)
     p.resize(360, 900); p.show(); qtbot.waitExposed(p)
-    seq = [p.format_box, p.space_box, p.space_note, p.burn_annotations, p.split_note,
-           p.gallery_btn, p.gallery_hint, p.save_preset_btn, p.save_preset_hint]
-    ys = [w.mapTo(p, w.rect().topLeft()).y() for w in seq]
-    assert ys == sorted(ys) and len(set(ys)) == len(ys), ys
+    for fmt, extra in (("PNG", p.burn_annotations),
+                       ("Starless + Stars (two TIFFs)", p.split_note)):
+        p.format_box.setCurrentText(fmt)
+        seq = [p.format_box, p.options_card, p.space_box, p.space_note, extra,
+               p.gallery_btn, p.gallery_hint,
+               p.save_preset_btn, p.save_preset_hint]
+        ys = [w.mapTo(p, w.rect().topLeft()).y() for w in seq]
+        assert ys == sorted(ys) and len(set(ys)) == len(ys), (fmt, ys)
 
 
 # --- in the real window -------------------------------------------------------------
@@ -245,8 +254,11 @@ def test_burn_annotations_shows_only_with_a_plate_solve(qtbot, tmp_path, solved)
         _solve(win)
     win._go_to_id("export", user_initiated=False)
     p = win._panel
+    p.format_box.setCurrentText("PNG")      # PNG only (Andreas, 2026-12-06)
     assert p.burn_annotations.isVisibleTo(p) is solved
     assert p.burn_annotations.isEnabled(), "shown means usable, as before"
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    assert not p.burn_annotations.isVisibleTo(p)
 
 
 def test_a_ticked_burn_still_reaches_the_png_export(qtbot, tmp_path, monkeypatch):
@@ -559,23 +571,130 @@ def test_busy_sweeps_the_gallery_dialog_but_not_its_cancel(qtbot, tmp_path, monk
 
 # --- C2 (owner's choice after testing B1, 2026-10-14) -------------------------------------
 
-OPTIONAL_HEADING = "OPTIONAL — DOESN'T SAVE YOUR PICTURE"
-
-
-def test_one_heading_over_both_extras(qtbot):
+def test_no_optional_heading(qtbot):
+    """Removed 2026-12-06: the grouping (options card, Last export, preset) says it."""
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a")
-    assert p.optional_heading.text() == OPTIONAL_HEADING
-    assert p.optional_heading.objectName() == "panelSectionLabel"
+    assert not hasattr(p, "optional_heading")
+    assert not any("OPTIONAL" in l.text().upper() for l in p.findChildren(QLabel))
+    import nocturne.ui.step_panels as sp
+    assert not hasattr(sp, "_OPTIONAL_HEADING")
+
+
+def test_options_card_per_format(qtbot):
+    from PySide6.QtWidgets import QVBoxLayout
+    p = _panel(qtbot, split_enabled=False)
+    p.set_burn_available(True)
     p.resize(360, 900); p.show(); qtbot.waitExposed(p)
-    ys = [w.mapTo(p, w.rect().topLeft()).y() for w in (
-        p.space_note, p.optional_heading, p.gallery_btn, p.gallery_hint,
-        p.save_preset_btn, p.save_preset_hint)]
-    assert ys == sorted(ys) and len(set(ys)) == len(ys), ys
+    assert isinstance(p.signature_slot, QVBoxLayout) and p.signature_slot.count() == 0
+    vis = lambda w: w.isVisibleTo(p)
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    assert vis(p.options_card) and vis(p.space_box) and vis(p.space_note)
+    assert not vis(p.burn_annotations) and not vis(p.split_note)
+    p.format_box.setCurrentText("PNG")
+    assert vis(p.options_card) and vis(p.space_box) and vis(p.burn_annotations)
+    assert not vis(p.split_note)
+    p.format_box.setCurrentText("FITS")
+    assert not vis(p.options_card), "FITS: no card"
+    assert not vis(p.burn_annotations)
+    p.format_box.setCurrentText("Starless + Stars (two TIFFs)")
+    assert vis(p.options_card) and vis(p.space_box) and vis(p.split_note), "unchanged rule"
+    assert not vis(p.burn_annotations)
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    assert vis(p.options_card) and not vis(p.split_note)
 
 
-def test_the_heading_stands_over_the_preset_alone_without_a_gallery(qtbot):
+def test_burn_annotations_not_offered_unsolved_even_on_png(qtbot):
     p = _panel(qtbot)
-    assert p.optional_heading.text() == OPTIONAL_HEADING
+    p.resize(360, 900); p.show(); qtbot.waitExposed(p)
+    p.format_box.setCurrentText("PNG")
+    assert not p.burn_annotations.isVisibleTo(p)
+    p.set_burn_available(True)
+    assert p.burn_annotations.isVisibleTo(p)
+    p.set_burn_available(False)
+    assert not p.burn_annotations.isVisibleTo(p)
+
+
+def test_last_export_hidden_until_export(qtbot, tmp_path, monkeypatch):
+    from tests.ui.test_export_done import _at_export, _export
+    from tests.ui.test_main_window import _make_fits
+    win = _at_export(qtbot, tmp_path)
+    win.settings.handle = "@tester"
+    win._go_to_id("levels"); win._go_to_id("export")
+    p = win._panel
+    assert not p.last_export_box.isVisibleTo(p)
+    assert [l.text() for l in p.last_export_box.findChildren(QLabel)][0] == "LAST EXPORT"
+    assert p.gallery_btn.parentWidget() is p.last_export_box
+    assert p.gallery_hint.parentWidget() is p.last_export_box
+    _export(win, monkeypatch, tmp_path / "pic.tiff")
+    p = win._panel
+    assert p.last_export_box.isVisibleTo(p)
+    assert p.gallery_btn.isEnabled()
+    # A new picture is not an exported one: the group goes again.
+    other = tmp_path / "other"; other.mkdir()
+    win.open_fits(_make_fits(other))
+    win._go_to_id("export"); qtbot.wait(20)
+    assert not win._panel.last_export_box.isVisibleTo(win._panel)
+
+
+def test_no_last_export_group_without_a_gallery(qtbot):
+    p = _panel(qtbot)
+    p.show_last_export(True)
+    assert not p.last_export_box.isVisibleTo(p), "an empty group would be a bare heading"
+
+
+def test_on_export_strings_unchanged(qtbot):
+    """Assert-unchanged against today's strings, through the regrouped panel:
+    hiding the card or the burn switch for a format must not alter what
+    `on_export` receives."""
+    got = []
+    p = _panel(qtbot, on_export=lambda f, s: got.append((f, s)))
+    p.set_burn_available(True)
+    for fmt in EXPORT_FORMATS:
+        p.format_box.setCurrentText(fmt)
+        p.export_btn.click()
+    assert got == [("TIFF (16-bit)", "sRGB"), ("PNG", "sRGB"), ("FITS", "sRGB"),
+                   ("Starless + Stars (two TIFFs)", "sRGB")]
+    got.clear()
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    p.space_box.setCurrentText("Display P3")
+    p.export_btn.click()
+    assert got == [("TIFF (16-bit)", "Display P3")]
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (1440, 900 - 30 - 28)])
+def test_saved_line_stays_in_the_pinned_box_and_the_card_fits(qtbot, tmp_path, monkeypatch, size):
+    """Fit measurement (spec Part 1, 2026-12-06). The scroll zone is 208 px at
+    1280x800; with TIFF chosen and the signature off, the options card ends at
+    ~183 px and the LAST EXPORT label starts at ~198 — not fully visible — so
+    the Saved line stays in the pinned description box and only the gallery
+    moved into the group. The card and Export… must be on screen."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QApplication
+    from nocturne.ui.theme import build_stylesheet
+    from tests.ui.test_export_done import _export
+    from tests.ui.test_main_window import _make_fits, _window
+    app = QApplication.instance()
+    before = app.styleSheet()
+    app.setStyleSheet(build_stylesheet())
+    try:
+        win = _window(qtbot, tmp_path)
+        win.settings.handle = "@tester"
+        win.open_fits(_make_fits(tmp_path))
+        win.resize(*size); win.show(); qtbot.waitExposed(win)
+        win._go_to_id("export", user_initiated=False); qtbot.wait(80)
+        _export(win, monkeypatch, tmp_path / "pic.tiff"); qtbot.wait(120)
+        p = win._panel
+        assert "Saved" in p.desc_box.text() and "pic.tiff" in p.desc_box.text()
+        scroll = win._side.scroll
+        view = scroll.viewport()
+        assert scroll.verticalScrollBar().value() == 0
+        r = QRect(p.options_card.mapTo(view, p.options_card.rect().topLeft()),
+                  p.options_card.size())
+        assert view.rect().contains(r) and r.bottom() <= view.height() - 8, r.getRect()
+        eb = p.export_btn
+        assert eb.isVisible() and not scroll.isAncestorOf(eb)
+    finally:
+        app.setStyleSheet(before)
 
 
 def test_the_preset_line_says_it_does_not_save_the_picture(qtbot):

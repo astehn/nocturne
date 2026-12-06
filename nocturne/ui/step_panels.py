@@ -127,9 +127,11 @@ def export_description(saved: str | None) -> str:
     The 2026-10-04 app audit (F-05): after a successful export the only trace
     was an Activity line, so a first-time user had to leave the app to find the
     file. In the pinned description box for the same reason as Stretch's colour
-    balance line: Export still scrolls at 1280x800 (by 149-173 px since the
-    2026-10-14 redesign), and a "done" line below the fold is the problem it
-    exists to solve.
+    balance line: Export still scrolls at 1280x800, and a "done" line below the
+    fold is the problem it exists to solve. Re-measured 2026-12-06 when the
+    LAST EXPORT group was added: the group's label lands at y=198 of a 208 px
+    scroll zone at 1280x800 (and the Saved line at 217), so the line stayed here
+    and only the gallery moved into the group.
 
     `saved` is the already-elided, already-escaped name to show.
     """
@@ -250,10 +252,6 @@ _FORMAT_TILES = [
 _LAYERS_FORMAT = "Starless + Stars (two TIFFs)"
 # Short labels for the colour-space buttons; the VALUES stay core.colour.SPACES.
 _SPACE_LABELS = {"Display P3": "P3", "ProPhoto RGB": "ProPhoto"}
-# C2 (Andreas, 2026-10-14, after testing B1): the extras sit under one heading
-# that says what they are NOT, so nobody shares or saves a preset, thinks the
-# picture is saved, and quits. Share waits for an export of this version.
-_OPTIONAL_HEADING = "OPTIONAL — DOESN'T SAVE YOUR PICTURE"
 _GALLERY_HINT_WAIT = "Available after you export."
 _GALLERY_HINT = "Your exported picture in the public gallery."
 _GALLERY_TIP_WAIT = ("Export the picture first: the gallery shows the picture you "
@@ -1433,24 +1431,60 @@ def build_panel(
             if not wide_ok and space_box.currentText() not in EIGHT_BIT_SPACES:
                 space_box.setCurrentText(EIGHT_BIT_SPACES[0])
 
-        # Shown only when the picture is plate-solved: MainWindow decides.
-        w.burn_annotations = QCheckBox("Burn annotations (PNG)")
-        w.burn_annotations.setVisible(False)
+        # Burn annotations: PNG only (Andreas, 2026-12-06), and only when the
+        # picture is plate-solved. MainWindow says whether it is solved, through
+        # `set_burn_available`; the format decides the rest.
+        from .switch import Switch, switch_row
+        w.burn_annotations = Switch()
+        w.burn_row = switch_row("Burn annotations", w.burn_annotations)
+        w._burn_available = False
 
         # Shown only when it says something: Layers chosen, no StarNet2/StarX.
         w.split_note = None
         if not split_enabled:
             w.split_note = _desc_label(
                 "Starless + stars uses Nocturne's built-in star split.")
-            w.split_note.setVisible(False)
 
-        def _format_changed(fmt: str) -> None:
-            _restrict_space(fmt)
+        # The options card: only what the chosen format supports (spec 2026-12-06
+        # Part 1). Signature's controls go in `signature_slot` (they are built
+        # elsewhere); its host shows only once something is in it.
+        w.options_card = QFrame()
+        w.options_card.setObjectName("optionsCard")
+        card = QVBoxLayout(w.options_card)
+        card.setContentsMargins(10, 8, 10, 8)
+        card.setSpacing(4)
+        card.addWidget(section_label("Colour space"))
+        card.addWidget(space_box)
+        card.addWidget(space_note)
+        sig_host = QWidget()
+        w.signature_slot = QVBoxLayout(sig_host)
+        w.signature_slot.setContentsMargins(0, 0, 0, 0)
+        card.addWidget(sig_host)
+        card.addWidget(w.burn_row)
+        if w.split_note is not None:
+            card.addWidget(w.split_note)
+
+        def _refresh_options(fmt: str | None = None) -> None:
+            fmt = fmt or box.currentText()
+            w.options_card.setVisible(fmt != "FITS")
+            sig_host.setVisible(fmt in ("TIFF (16-bit)", "PNG")
+                                and w.signature_slot.count() > 0)
+            w.burn_row.setVisible(fmt == "PNG" and w._burn_available)
             if w.split_note is not None:
                 w.split_note.setVisible(fmt == _LAYERS_FORMAT)
 
+        def _set_burn_available(ok: bool) -> None:
+            w._burn_available = bool(ok)
+            _refresh_options()
+
+        def _format_changed(fmt: str) -> None:
+            _restrict_space(fmt)
+            _refresh_options(fmt)
+
         box.currentTextChanged.connect(_format_changed)
         _format_changed(box.currentText())
+        w.refresh_options = _refresh_options
+        w.set_burn_available = _set_burn_available
 
         export_btn = QPushButton("Export…")
         export_btn.setObjectName("primary")
@@ -1460,12 +1494,7 @@ def build_panel(
         controls.addWidget(section_label("Format"))
         controls.addWidget(box)
         controls.addSpacing(4)
-        controls.addWidget(section_label("Colour space"))
-        controls.addWidget(space_box)
-        controls.addWidget(space_note)
-        controls.addWidget(w.burn_annotations)
-        if w.split_note is not None:
-            controls.addWidget(w.split_note)
+        controls.addWidget(w.options_card)
         w.format_box = box
         w.space_box = space_box
         w.space_note = space_note
@@ -1498,14 +1527,30 @@ def build_panel(
         w.gallery_btn = None
         w.gallery_hint = None
         w.gallery_dialog = None
+        # LAST EXPORT: hidden until this picture has been exported (MainWindow
+        # shows it). Its own divider goes with it, so a fresh picture has one
+        # divider, above Save as Preset. The "Saved …" line stays in the pinned
+        # description box: it does not fit here without scrolling at 1280x800
+        # (see export_description).
+        w.last_export_box = QWidget()
+        leb = QVBoxLayout(w.last_export_box)
+        leb.setContentsMargins(0, 0, 0, 0)
+        leb.addWidget(_rule(), 0)
+        leb.addWidget(section_label("Last export"))
+        w.last_export_box.setVisible(False)
+
+        def _show_last_export(shown: bool) -> None:
+            # Nothing to show without a gallery: the group is its button.
+            w.last_export_box.setVisible(bool(shown) and w.gallery_btn is not None)
+
+        w.show_last_export = _show_last_export
+        controls.addWidget(w.last_export_box)
         controls.addWidget(_rule(), 0)
-        w.optional_heading = section_label(_OPTIONAL_HEADING)
-        controls.addWidget(w.optional_heading)
         if wall_fields is not None:
             w.gallery_btn = QPushButton(load_icon("upload"), "Share to the gallery…")
             w.gallery_hint = _desc_label(_GALLERY_HINT_WAIT)
-            controls.addWidget(w.gallery_btn)
-            controls.addWidget(w.gallery_hint)
+            leb.addWidget(w.gallery_btn)
+            leb.addWidget(w.gallery_hint)
 
             dlg = _GalleryDialog(w)
             w.gallery_dialog = dlg
