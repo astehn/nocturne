@@ -2470,9 +2470,9 @@ def test_export_help_names_the_buttons_the_panel_has():
     assert "Format" in b and "Export…" in b
     assert "P3" in b and "Display P3" in b      # the button's short name and the space's
     # The gallery is behind a button, in a window of its own.
-    assert "Share to the gallery…" in b and "window" in b
+    assert "Send to the gallery…" in b and "window" in b
     sp = _src("nocturne/ui/step_panels.py")
-    assert 'QPushButton(load_icon("upload"), "Share to the gallery…")' in sp
+    assert 'QPushButton(load_icon("upload"), "Send to the gallery…")' in sp
     # C2's line under the button is "Your exported picture in the public
     # gallery."; the dialog it opens names the site.
     assert _GALLERY_HINT == "Your exported picture in the public gallery."
@@ -2483,7 +2483,7 @@ def test_export_help_names_the_buttons_the_panel_has():
     panel = build_panel(next(s for s in path_stages() if s.id == "export"),
                         wall_fields={"target": "M 31"}, wall_handle="@a")
     dialog_words = " ".join(l.text() for l in panel.gallery_dialog.findChildren(QLabel))
-    assert "public gallery at nocturneastro.com" in dialog_words
+    assert "nocturneastro.com" in dialog_words
     panel.deleteLater()
     # Burn annotations appears only once solved, and the help says when.
     assert "plate-solved" in b and "Burn annotations" in b

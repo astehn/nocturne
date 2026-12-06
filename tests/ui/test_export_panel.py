@@ -145,7 +145,7 @@ def test_no_gallery_button_without_gallery_fields(qtbot):
 
 def test_the_gallery_button_and_its_line(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", gallery_ready=True)
-    assert p.gallery_btn.text() == "Share to the gallery…"
+    assert p.gallery_btn.text() == "Send to the gallery…"
     assert not p.gallery_btn.icon().isNull(), "the upload icon"
     assert p.gallery_hint.text() == "Your exported picture in the public gallery."
 
@@ -153,12 +153,12 @@ def test_the_gallery_button_and_its_line(qtbot):
 def test_the_gallery_block_lives_in_the_dialog_not_the_panel(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a")
     assert isinstance(p.gallery_dialog, QDialog)
-    for w in (p.wall_consent, p.wall_btn, p.wall_note):
+    for w in (p.wall_btn, p.wall_note):
         assert p.gallery_dialog.isAncestorOf(w)
     assert not p.gallery_dialog.isVisible()
     words = " ".join(l.text() for l in p.gallery_dialog.findChildren(QLabel))
-    assert "looked at before it appears" in words
-    assert "The gallery will show: NGC 7000" in words
+    assert "checked before it appears" in words
+    assert "NGC 7000" in words and "by @a" in words
 
 
 def test_the_button_opens_the_dialog_and_cancel_closes_it(qtbot):
@@ -175,14 +175,13 @@ def test_a_spent_send_stays_spent_across_a_reopen(qtbot):
                gallery_ready=True)
     p.show()
     p.gallery_btn.click()
-    p.wall_consent.setChecked(True)
     p.wall_btn.click()
     p.wall_finished(True, "Sent. It will appear once it has been looked at.")
-    p.gallery_dialog.cancel_btn.click()
+    assert not p.gallery_dialog.isVisible()
     p.gallery_btn.click()
     qtbot.waitUntil(p.gallery_dialog.isVisible, timeout=2000)
-    assert not p.wall_btn.isEnabled() and not p.wall_consent.isEnabled()
-    assert "looked at" in p.wall_note.text()
+    assert not p.wall_btn.isEnabled()
+    assert "checked" in p.gallery_hint.text()
     p.gallery_dialog.cancel_btn.click()
 
 
@@ -190,7 +189,6 @@ def test_the_outcome_also_reaches_the_panel_line(qtbot):
     """The dialog can be closed while a send is in flight; its answer must
     still land somewhere the user can read it."""
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None)
-    p.wall_consent.setChecked(True)
     p.wall_btn.click()
     p.wall_finished(False, "Could not reach the gallery: timed out")
     assert p.gallery_hint.text() == "Could not reach the gallery: timed out"
@@ -392,23 +390,19 @@ def test_a_rebuild_mid_send_cannot_send_twice_and_the_answer_lands(qtbot, tmp_pa
     win._async_enabled = True
     gate, _ = _held_submit(monkeypatch)
     old = win._panel
-    old.wall_consent.setChecked(True)
     old.wall_btn.click()
     win._rebuild_panel(); qtbot.wait(20)
     new = win._panel
     assert new is not old
-    new.wall_consent.setChecked(True)
     assert not new.wall_btn.isEnabled(), "Send came back on the rebuilt panel mid-send"
     assert new.gallery_hint.text() == "Sending…"
     gate.set()
-    qtbot.waitUntil(lambda: "looked at" in new.gallery_hint.text(), timeout=4000)
-    assert "looked at" in new.wall_note.text()
-    assert not new.wall_btn.isEnabled() and not new.wall_consent.isEnabled(), "spent"
+    qtbot.waitUntil(lambda: "checked" in new.gallery_hint.text(), timeout=4000)
+    assert not new.wall_btn.isEnabled(), "spent"
     win._rebuild_panel()
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert not p.wall_btn.isEnabled(), "a sent picture is spent across rebuilds"
-    assert "looked at" in p.gallery_hint.text()
+    assert "checked" in p.gallery_hint.text()
 
 
 def test_a_failed_send_survives_a_rebuild_and_can_be_retried(qtbot, tmp_path, monkeypatch):
@@ -416,14 +410,12 @@ def test_a_failed_send_survives_a_rebuild_and_can_be_retried(qtbot, tmp_path, mo
     win._async_enabled = True
     gate, answer = _held_submit(monkeypatch)
     answer["r"] = (False, "Could not reach the gallery: timed out")
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     gate.set()
     qtbot.waitUntil(lambda: "Could not" in win._panel.gallery_hint.text(), timeout=4000)
     win._rebuild_panel()
     p = win._panel
     assert "Could not" in p.gallery_hint.text()
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "a failure must leave the retry"
 
 
@@ -432,7 +424,6 @@ def test_the_send_state_belongs_to_one_picture(qtbot, tmp_path, monkeypatch):
     win = _export_win(qtbot, tmp_path)
     win._async_enabled = True
     gate, _ = _held_submit(monkeypatch)
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     win._dirty = False
     (tmp_path / "b").mkdir()
@@ -442,22 +433,20 @@ def test_the_send_state_belongs_to_one_picture(qtbot, tmp_path, monkeypatch):
     gate.set(); qtbot.wait(300)
     win._go_to_id("export", user_initiated=False)
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "the old picture's send spent the new one"
-    assert "looked at" not in p.gallery_hint.text()
+    assert "checked" not in p.gallery_hint.text()
 
 
 def test_the_panel_line_says_sending_while_in_flight(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None)
-    p.wall_consent.setChecked(True)
     p.wall_btn.click()
     assert p.gallery_hint.text() == "Sending…"
 
 
 def test_the_dialog_does_not_repeat_its_title(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a")
-    assert p.gallery_dialog.windowTitle() == "Share to the gallery"
-    assert "Share to the gallery" not in [l.text() for l in p.gallery_dialog.findChildren(QLabel)]
+    assert p.gallery_dialog.windowTitle() == "Send to the Nocturne gallery"
+    assert "Send to the Nocturne gallery" not in [l.text() for l in p.gallery_dialog.findChildren(QLabel)]
 
 
 @pytest.mark.parametrize("why", ["linear", "empty", "ok"])
@@ -498,10 +487,9 @@ def test_the_empty_preset_browser_points_at_export():
 
 def _send_and_land(qtbot, win, monkeypatch):
     gate, _ = _held_submit(monkeypatch)
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     gate.set()
-    qtbot.waitUntil(lambda: "looked at" in win._panel.gallery_hint.text(), timeout=4000)
+    qtbot.waitUntil(lambda: "checked" in win._panel.gallery_hint.text(), timeout=4000)
 
 
 def _edit(win):
@@ -520,9 +508,8 @@ def test_an_edited_picture_can_be_sent_again(qtbot, tmp_path, monkeypatch):
     _edit(win)
     assert win.project.state_token(win.project.position) != before, "fixture: no edit"
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "the changed version must be sendable"
-    assert "looked at" not in p.gallery_hint.text()
+    assert "checked" not in p.gallery_hint.text()
 
 
 def test_undoing_back_to_the_sent_version_is_spent_again(qtbot, tmp_path, monkeypatch):
@@ -533,7 +520,6 @@ def test_undoing_back_to_the_sent_version_is_spent_again(qtbot, tmp_path, monkey
     _edit(win)
     win.project.undo(); win._refresh(); win._rebuild_panel()
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert not p.wall_btn.isEnabled(), "this exact version has been sent"
 
 
@@ -542,13 +528,11 @@ def test_a_send_landing_after_an_edit_does_not_spend_the_new_version(
     win = _export_win(qtbot, tmp_path)
     win._async_enabled = True
     gate, _ = _held_submit(monkeypatch)
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     win._async_enabled = False
     _edit(win)
     gate.set(); qtbot.wait(300)
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "the old version's send spent the new one"
 
 
@@ -559,10 +543,9 @@ def test_busy_sweeps_the_gallery_dialog_but_not_its_cancel(qtbot, tmp_path, monk
     win = _export_win(qtbot, tmp_path)
     _do_export(qtbot, win, monkeypatch, tmp_path)        # Share waits for an export
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "fixture: Send live before the job"
     win._set_busy(True, "Working…")
-    assert not p.wall_btn.isEnabled() and not p.wall_consent.isEnabled()
+    assert not p.wall_btn.isEnabled()
     assert not p.gallery_btn.isEnabled()
     assert p.gallery_dialog.cancel_btn.isEnabled()
     win._set_busy(False)
