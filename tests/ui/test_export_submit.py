@@ -249,7 +249,7 @@ def test_the_help_points_at_EXPORT_not_share():
     from nocturne.ui import help_content
     export = help_content.TOPICS["export"].body.lower()
     assert "gallery" in export
-    assert "looked at" in export or "review" in export
+    assert "checked before it appears" in export, "the moderation promise, in the window's words"
     assert "settings" in export, "the handle comes from Settings — say where"
     assert "location is never" in export, "the privacy promise travels with it"
     share = help_content.TOPICS["share"].body.lower()
