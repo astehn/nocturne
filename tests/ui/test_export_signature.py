@@ -503,3 +503,30 @@ def test_the_window_stores_its_signature_beside_its_settings(qtbot, tmp_path):
     win = _window(qtbot, tmp_path, _fixture("stretched"))
     assert win._signature_dir == os.path.join(str(tmp_path), "signature")
     assert win._signature_dir.startswith(str(tmp_path))
+
+
+def test_switching_on_scrolls_the_signature_block_into_view(qtbot, tmp_path):
+    """At 1280×800 the block opened below the fold: the switch moved and nothing
+    else visibly did (real-picture run, 2026-12-06)."""
+    from tests.ui.test_main_window import _make_fits
+    win = MainWindow(settings_path=str(tmp_path / "s.json"), check_updates=False, telemetry=False)
+    win._async_enabled = False
+    qtbot.addWidget(win)
+    win.open_fits(_make_fits(tmp_path))
+    win.settings.signature_path = _sig_png(tmp_path)
+    win.resize(1280, 800)
+    win.show()
+    win._go_to_id("export")
+    scroll = win._side.scroll
+    bar = scroll.verticalScrollBar()
+    ctl = win._panel.signature_controls
+    qtbot.waitUntil(ctl.isVisible)
+
+    def bottom():
+        return ctl.mapTo(scroll.widget(), ctl.rect().bottomLeft()).y()
+
+    bar.setValue(0)
+    ctl._switch.setChecked(True)
+    assert ctl.is_on(), "fixture: a stored PNG, so no picker"
+    qtbot.waitUntil(lambda: bottom() > scroll.viewport().height())   # precondition: it IS below the fold
+    qtbot.waitUntil(lambda: bottom() <= bar.value() + scroll.viewport().height(), timeout=2000)

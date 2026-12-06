@@ -8386,7 +8386,13 @@ class MainWindow(QMainWindow):
     def _on_signature_changed(self) -> None:
         ctl = getattr(self._panel, "signature_controls", None)
         if ctl is not None:
-            self._signature_on = ctl.is_on()
+            was_on, self._signature_on = self._signature_on, ctl.is_on()
+            if self._signature_on and not was_on:
+                # At 1280×800 the block opens below the fold: the switch moved
+                # and nothing else visibly did (real-picture run, 2026-12-06).
+                # Deferred one turn so the block's new height is laid out first.
+                QTimer.singleShot(0, self, lambda c=ctl: shiboken6.isValid(c)
+                                  and self._side.scroll.ensureWidgetVisible(c, 0, 8))
         self._sync_signature_overlay()
 
     def _signature_layer(self, shape, metadata):
