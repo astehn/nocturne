@@ -641,3 +641,31 @@ def test_share_wordmark_round_trips_keeps_empty_and_defaults(tmp_path):
     assert load_settings(str(p)).share_wordmark == ""
     p.write_text(json.dumps({"handle": "x"}), encoding="utf-8")
     assert load_settings(str(p)).share_wordmark == "NOCTURNE"
+
+
+def test_settings_round_trip_signature_fields(tmp_path):
+    p = tmp_path / "s.json"
+    save_settings(Settings(signature_path="/x/sig.png", signature_place="tl",
+                           signature_size=0.2, signature_opacity=0.5,
+                           signature_details=True), str(p))
+    s = load_settings(str(p))
+    assert (s.signature_path, s.signature_place, s.signature_size,
+            s.signature_opacity, s.signature_details) == (
+        "/x/sig.png", "tl", 0.2, 0.5, True)
+    d = Settings()
+    assert (d.signature_path, d.signature_place, d.signature_size,
+            d.signature_opacity, d.signature_details) == ("", "br", 0.12, 0.85, False)
+
+
+def test_signature_settings_are_clamped_on_load(tmp_path):
+    import json
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"signature_size": 5.0, "signature_opacity": 0.0,
+                             "signature_place": "nowhere"}))
+    s = load_settings(str(p))
+    assert s.signature_size == 0.30
+    assert s.signature_opacity == 0.20
+    assert s.signature_place == "br"
+    p.write_text(json.dumps({"signature_size": 0.0, "signature_opacity": 9}))
+    s = load_settings(str(p))
+    assert (s.signature_size, s.signature_opacity) == (0.04, 1.0)
