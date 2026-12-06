@@ -1220,7 +1220,7 @@ _TOPIC_LIST = (
        "<p>Under the buttons, an options card shows only what the chosen format supports. "
        "<b>TIFF</b>: colour space and Signature. <b>PNG</b>: colour space, Signature, and, once "
        "the picture is plate-solved, a <b>Burn annotations</b> switch that draws the labels into "
-       "the PNG. <b>Layers</b>: colour space, and a note about the star split. <b>FITS</b>: no "
+       "the PNG. <b>Layers</b>: colour space, and, only when no star splitter is set up, a note saying so. <b>FITS</b>: no "
        "options.</p>"
        "<h4>Signature</h4>"
        "<p>Put your own mark on a TIFF or PNG. Switch <b>Signature</b> on; the first time, "

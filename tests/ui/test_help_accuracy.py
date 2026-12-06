@@ -3207,6 +3207,14 @@ def test_export_help_describes_the_options_card_per_format():
     for label, _sub, _icon in _FORMAT_TILES:
         assert label in b
     assert "Burn annotations" in b and "plate-solved" in b
+    # Each format's options sit in its own sentence, next to its name.
+    card = b[b.index("options card"):b.index("Signature", b.index("options card") + 200)]
+    parts = {p.split(":")[0].strip(): p for p in card.split(". ") if ":" in p}
+    assert "Signature" in parts["TIFF"] and "colour space" in parts["TIFF"]
+    assert "Burn annotations" in parts["PNG"] and "Signature" in parts["PNG"]
+    assert "only when no star splitter" in parts["Layers"]
+    assert "Signature" not in parts["Layers"] and "Signature" not in parts["FITS"]
+    assert "no options" in parts["FITS"]
 
 
 def test_share_help_names_the_signature_switch_and_the_plate_clearance():
