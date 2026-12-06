@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..core.crop import PICTURE, shape_ratio
 from ..core.plate import PlateText, plate_text
+from ..core.signature import capture_details
 from ..core.presets import PRESETS, style_from_dict, style_to_dict
 from ..core.share_video import TIMELINE, end_card, render_frames, video_size
 from ..core.tasks import CancelToken, Cancelled
@@ -57,6 +58,12 @@ from .theme import TEXT_DIM
 from .worker import run_async
 from . import file_dialogs
 from .help_link import HelpLink
+
+
+# The plate's nine anchors against the signature's five places; the rest
+# (top/middle centre, middle left/right, centre) have no signature place to take.
+_ANCHOR_PLACE = {"top-left": "tl", "top-right": "tr", "bottom-left": "bl",
+                 "bottom-centre": "bc", "bottom-right": "br"}
 
 
 def _set_box(box: QComboBox, value) -> None:
@@ -214,6 +221,16 @@ class ShareDialog(QDialog):
             self._format_box.addItem(label, ext)
         self._format_box.currentIndexChanged.connect(self._set_format)
         self._format_box.setToolTip("PNG is lossless — better for labels and the title plate")
+
+        # Share's own switch, off every time the dialog opens (he signs some
+        # pictures, not all); the PNG, place, size and opacity are the same
+        # settings Export uses.
+        from .signature_controls import SignatureControls
+        saver = settings_saver
+        self._signature = SignatureControls(
+            settings, (lambda: saver(settings)) if saver else (lambda: None))
+        self._signature.set_on(False)
+        self._signature.changed.connect(self._refresh_preview)
 
         self._caption_check = QCheckBox("Title plate")
         self._caption_check.setChecked(True)
@@ -486,6 +503,8 @@ class ShareDialog(QDialog):
         side.addWidget(_rule())
         side.addWidget(self._caption_check)
         side.addWidget(self._caption_wrap)
+        side.addWidget(_rule())
+        side.addWidget(self._signature)
         # Outside the plate's wrap: the end card draws the wordmark whether or
         # not the title plate is on, so the field must stay editable when it
         # is off. Hidden without a video to feed — a dead field reads as broken.
@@ -797,8 +816,10 @@ class ShareDialog(QDialog):
 
     def _snapshot(self, *, for_preview: bool = False) -> tuple:
         """Everything `_compose` reads, read now, on the UI thread."""
+        spec = self._signature.spec()
+        sig = (spec, capture_details(self._metadata)) if spec is not None else None
         return (self._source(), self._current_crop(), self._plate(),
-                self._preview_edge() if for_preview else self._size, self._style())
+                self._preview_edge() if for_preview else self._size, self._style(), sig)
 
     @staticmethod
     def _compose(snap) -> QImage:
@@ -806,8 +827,9 @@ class ShareDialog(QDialog):
         on whichever thread. `snap` is everything it reads, taken on the UI
         thread, so a control moved while it runs changes nothing about the
         image it makes. Static: a pool job must not hold the dialog."""
-        source, crop, plate, edge, style = snap
-        return compose_share(source, crop, plate, longest_edge=edge, style=style)
+        source, crop, plate, edge, style, sig = snap
+        return compose_share(source, crop, plate, longest_edge=edge, style=style,
+                             signature=sig)
 
     @staticmethod
     def _compose_and_save(snap, path: str, save) -> tuple[int, int]:
@@ -853,7 +875,16 @@ class ShareDialog(QDialog):
                    if getattr(self, "_wrapped", False) else "")
         self.status.setText(" · ".join(x for x in (message, warning) if x))
 
+    def _sync_signature_place(self) -> None:
+        """Keep the signature out from under the title plate: the corner the
+        plate is anchored in is not offered, and a choice on it swaps sides."""
+        plate = self._plate()
+        drawn = bool(plate.designation or plate.common or plate.credit)
+        place = _ANCHOR_PLACE.get(self._anchor_box.currentData()) if drawn else None
+        self._signature.disable_place(place)
+
     def _refresh_preview(self) -> None:
+        self._sync_signature_place()
         if not self._is_async():
             self._preview_image = self._compose_current(for_preview=True)
             self._paint_preview()
