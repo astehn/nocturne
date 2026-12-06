@@ -114,7 +114,7 @@ def test_share_switch_starts_off_settings_shared(qtbot, tmp_path):
     assert (spec.path, spec.place, spec.size) == (st.signature_path, "tl", 0.2)
 
 
-def test_signed_dialog_compose_matches_file_compose(qtbot, tmp_path):
+def test_dialog_snapshot_signs_the_composed_image(qtbot, tmp_path):
     d, _ = _dlg(qtbot, tmp_path)
     d._signature.set_on(True)
     plain = d._compose(d._snapshot())
@@ -129,25 +129,61 @@ def test_plate_corner_disables_place_and_moves(qtbot, tmp_path):
     d._set_caption(True)
     d._anchor_box.setCurrentIndex(d._anchor_box.findData("bottom-right"))
     d._refresh_preview()
-    assert d._signature.spec().place == "bl"        # moved to the opposite side
+    assert d._signature.spec().place != "br"        # moved off the plate's corner
     assert st.signature_place == "br"               # the saved choice untouched
     d._set_caption(False)                           # plate off: place free again
     assert d._signature.spec().place == "br"
 
 
-def test_plate_and_signature_rects_disjoint(qtbot, tmp_path):
+@pytest.mark.parametrize("treatment", ["scrim", "band", "shadow"])
+@pytest.mark.parametrize("credit", ["me", "A very long credit line that has to wrap across the picture twice " * 2])
+def test_plate_and_signature_rects_disjoint(qtbot, tmp_path, treatment, credit):
     from nocturne.core.signature import signature_box
-    from nocturne.ui.plate_render import last_layout
+    from nocturne.ui.plate_render import ANCHORS, last_layout, plate_footprint
     d, _ = _dlg(qtbot, tmp_path, signature_place="br", signature_size=0.12)
     d._signature.set_on(True)
-    for anchor in ("bottom-right", "bottom-left", "bottom-centre", "top-left", "top-right"):
+    d._credit_edit.setText(credit)
+    d._treatment_box.setCurrentIndex(d._treatment_box.findData(treatment))
+    for anchor, _l in ANCHORS:
         d._anchor_box.setCurrentIndex(d._anchor_box.findData(anchor))
         d._refresh_preview()
-        img = d._compose(d._snapshot())          # the plate is drawn last: last_layout is its
-        spec, _t = d._snapshot()[-1]
+        snap = d._snapshot()
+        img = d._compose(snap)
+        spec, _t = snap[-1]
         sx, sy, sw, sh = signature_box(img.width(), img.height(), spec, 40 / 12, 0)
-        lay = last_layout()
-        px, py = lay["block_left"], lay["block_top"]
-        pw, ph = lay["block_width"], lay["block_height"]
-        apart = (px + pw <= sx or sx + sw <= px or py + ph <= sy or sy + sh <= py)
-        assert apart, (anchor, spec.place, (px, py, pw, ph), (sx, sy, sw, sh))
+        # the rectangle the plate really covers, from the pixels it changed
+        d._signature.set_on(False)
+        with_plate = _arr(d._compose(d._snapshot()))
+        d._set_caption(False)
+        bare = _arr(d._compose(d._snapshot()))
+        d._set_caption(True)
+        d._signature.set_on(True)
+        changed = (with_plate != bare).any(axis=2)
+        if treatment == "scrim":                 # a soft gradient: only the block itself is a promise
+            lay = last_layout()
+            changed = np.zeros_like(changed)
+            changed[int(lay["block_top"]):int(lay["block_top"] + lay["block_height"]),
+                    int(lay["block_left"]):int(lay["block_left"] + lay["block_width"])] = True
+        sig_hit = changed[sy:sy + sh, sx:sx + sw].any()
+        assert not sig_hit, (treatment, anchor, spec.place, len(credit))
+        foot = plate_footprint(d._plate(), d._style(), img.width(), img.height())
+        assert foot is not None
+
+
+def test_every_place_taken_snapshot_carries_no_signature(qtbot, tmp_path):
+    from nocturne.core.signature import PLACES
+    d, _ = _dlg(qtbot, tmp_path)
+    d._signature.set_on(True)
+    d._signature.disable_places(PLACES)
+    assert d._snapshot()[-1] is None            # unsigned, never overlapping
+
+
+def test_matte_extends_the_canvas_so_the_signature_stays_on_the_picture(qtbot, tmp_path):
+    # Matte adds the plate BELOW the picture after the signature is blended, so
+    # no place is taken: the signature stays on the picture by design.
+    d, _ = _dlg(qtbot, tmp_path, signature_place="br")
+    d._signature.set_on(True)
+    d._treatment_box.setCurrentIndex(d._treatment_box.findData("matte"))
+    d._anchor_box.setCurrentIndex(d._anchor_box.findData("bottom-right"))
+    d._refresh_preview()
+    assert d._signature.spec().place == "br"

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import Callable
+from typing import Callable, Iterable
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap
@@ -38,6 +38,7 @@ _PLACE_LABELS = ("↖", "↗", "↙", "Centre", "↘")
 _THUMB = (110, 36)
 # Where a selection goes when its place is taken (Share's caption plate).
 _OPPOSITE = {"tl": "tr", "tr": "tl", "bl": "br", "br": "bl", "bc": "br"}
+_OTHER_EDGE = {"tl": "bl", "tr": "br", "bl": "tl", "br": "tr"}
 
 
 def _pct(x: float) -> int:
@@ -76,7 +77,7 @@ class SignatureControls(QWidget):
         self._save = save_settings
         self._choose = choose_file or self._default_choose
         self._loading = False
-        self._disabled: str | None = None
+        self._disabled: frozenset[str] = frozenset()
         # A slider drag changes the setting on every tick; writing settings.json
         # each time made the drag stutter. `changed` stays immediate (the canvas
         # follows the slider), only the SAVE waits. A one-item list, so the
@@ -189,7 +190,10 @@ class SignatureControls(QWidget):
     def spec(self) -> SignatureSpec | None:
         if not self.is_on() or not self._has_png():
             return None
-        return dataclasses.replace(spec_from_settings(self._s), place=self._effective_place())
+        place = self._effective_place()
+        if place is None:         # every place is taken: unsigned beats overlapping
+            return None
+        return dataclasses.replace(spec_from_settings(self._s), place=place)
 
     def show_note(self, text: str) -> None:
         """The owner's way to say why an export went out unsigned."""
@@ -206,22 +210,31 @@ class SignatureControls(QWidget):
         self.flush_save()
         super().hideEvent(e)
 
-    def disable_place(self, place: str | None) -> None:
-        """Take a place out of play (Share's caption plate sits there). A
-        selection on it moves to the opposite side."""
-        self._disabled = place
+    def disable_places(self, places: Iterable[str]) -> None:
+        """Take places out of play (Share's title plate covers them). A
+        selection on one moves; an empty set restores everything."""
+        self._disabled = frozenset(places)
         for p, btn in zip(PLACES, self._place.buttons()):
-            btn.setEnabled(p != place)
+            btn.setEnabled(p not in self._disabled)
         # Display and export the swap, but leave the saved choice alone: Share's
         # plate is a per-dialog collision, not the user's setting for Export.
-        self._loading = True
-        self._place.setCurrentText(self._effective_place())
-        self._loading = False
+        eff = self._effective_place()
+        if eff is not None:
+            self._loading = True
+            self._place.setCurrentText(eff)
+            self._loading = False
 
     # -- internals -------------------------------------------------------------
-    def _effective_place(self) -> str:
+    def _effective_place(self) -> str | None:
+        """The chosen place, or when it is taken: the opposite corner on the
+        same edge, then the same side on the other edge, then PLACES order."""
         chosen = self._s.signature_place if self._s.signature_place in PLACES else "br"
-        return _OPPOSITE[chosen] if chosen == self._disabled else chosen
+        if chosen not in self._disabled:
+            return chosen
+        for cand in (_OPPOSITE.get(chosen), _OTHER_EDGE.get(chosen), *PLACES):
+            if cand is not None and cand not in self._disabled:
+                return cand
+        return None
 
     def _forget_missing(self) -> None:
         """A stored PNG that is gone is forgotten, so the next switch-on opens

@@ -386,6 +386,43 @@ def _shadow(p: QPainter, w: int, h: int, lay: dict, left: float, top: float,
         p.drawImage(0, 0, soft)
 
 
+def _band_span(lay: dict, style, h: int, top: float) -> tuple[float, float]:
+    """(y0, height) of the Solid band. The one place it is worked out, for the
+    painter and for `plate_footprint`."""
+    block_h = lay["block_h"]
+    band_h = float(max(lay["px_max"] * 2, round(h * BAND_FRAC),
+                       round(block_h + h * _PAD)))
+    vertical = str(style.anchor or "bottom-centre").partition("-")[0]
+    if vertical == "top":
+        y0 = 0.0
+    elif vertical == "bottom":
+        y0 = h - band_h
+    else:
+        y0 = top + block_h / 2.0 - band_h / 2.0
+    return y0, band_h
+
+
+def plate_footprint(text, style, w: int, h: int) -> tuple[float, float, float, float] | None:
+    """(x0, y0, x1, y1) the plate covers ON the picture at this size, without
+    painting: the full-width strip for a Solid band, otherwise the text block
+    padded by the scrim's breathing room. None when nothing is drawn, or for
+    Matte, which extends the canvas instead of covering the picture."""
+    load_bundled_fonts()
+    if not (text.designation or text.common or text.credit):
+        return None
+    treatment = str(getattr(style, "treatment", "scrim") or "scrim")
+    if treatment == "matte":
+        return None
+    lay = _measure(text, style, int(w), int(h))
+    left, top = _place(style.anchor, lay["block_w"], lay["block_h"], lay["margin"],
+                       w, 0.0, float(h))
+    if treatment == "band":
+        y0, band_h = _band_span(lay, style, h, top)
+        return (0.0, y0, float(w), y0 + band_h)
+    pad = h * _PAD
+    return (left - pad, top - pad, left + lay["block_w"] + pad, top + lay["block_h"] + pad)
+
+
 def draw_plate(image: QImage, text, style) -> QImage:
     """Paint the plate onto a COPY of `image` and return it.
 
@@ -430,15 +467,7 @@ def draw_plate(image: QImage, text, style) -> QImage:
         # when the block is taller than the legacy strip keeps a one-line
         # caption pixel-aligned with what the old renderer drew, while a
         # three-slot plate still gets a band big enough to sit in.
-        band_h = float(max(lay["px_max"] * 2, round(h * BAND_FRAC),
-                           round(block_h + pad)))
-        vertical = str(style.anchor or "bottom-centre").partition("-")[0]
-        if vertical == "top":
-            y0 = 0.0
-        elif vertical == "bottom":
-            y0 = h - band_h
-        else:
-            y0 = top + block_h / 2.0 - band_h / 2.0
+        y0, band_h = _band_span(lay, style, h, top)
         top = y0 + (band_h - block_h) / 2.0      # AlignVCenter, as _burn_caption was
         band_top = y0
         p.fillRect(0, round(y0), w, max(1, round(band_h)),

@@ -163,26 +163,47 @@ def test_disable_place_moves_selection_to_opposite_corner(qtbot, tmp_path, selec
     n = len(saves)
     seen = []
     c.changed.connect(lambda: seen.append(1))
-    c.disable_place(disabled)
+    c.disable_places({disabled})
     assert c._place.currentText() == expected
     assert c.spec().place == expected
     assert s.signature_place == selected and len(saves) == n and seen == []
     btn = c._place.buttons()[PLACES.index(disabled)]
     assert not btn.isEnabled()
-    c.disable_place(None)
+    c.disable_places(())
     assert btn.isEnabled()
     assert c._place.currentText() == selected and c.spec().place == selected
     assert s.signature_place == selected
+
+
+@pytest.mark.parametrize("selected,disabled,expected", [
+    ("br", {"br", "bl"}, "tr"), ("bl", {"bl", "br"}, "tl"), ("tl", {"tl", "tr", "bl"}, "bc"),
+    ("br", {"br", "bl", "tr"}, "tl"), ("bc", {"bc", "br"}, "tl")])
+def test_disable_places_fallback_order(qtbot, tmp_path, selected, disabled, expected):
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c._place.setCurrentText(selected)
+    c.disable_places(disabled)
+    assert c.spec().place == expected and s.signature_place == selected
+
+
+def test_every_place_disabled_means_no_spec(qtbot, tmp_path):
+    from nocturne.core.signature import PLACES
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c.disable_places(PLACES)
+    assert c.spec() is None
+    c.disable_places(())
+    assert c.spec() is not None
 
 
 def test_choosing_a_place_while_one_is_disabled_is_saved(qtbot, tmp_path):
     c, s, *_ = _make(qtbot, tmp_path)
     c._switch.click()
     c._place.setCurrentText("bl")
-    c.disable_place("bl")
+    c.disable_places({"bl"})
     c._place.setCurrentText("tr")
     assert s.signature_place == "tr"
-    c.disable_place(None)
+    c.disable_places(())
     assert c.spec().place == "tr"
 
 

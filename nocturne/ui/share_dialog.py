@@ -60,12 +60,6 @@ from . import file_dialogs
 from .help_link import HelpLink
 
 
-# The plate's nine anchors against the signature's five places; the rest
-# (top/middle centre, middle left/right, centre) have no signature place to take.
-_ANCHOR_PLACE = {"top-left": "tl", "top-right": "tr", "bottom-left": "bl",
-                 "bottom-centre": "bc", "bottom-right": "br"}
-
-
 def _set_box(box: QComboBox, value) -> None:
     """Move a combo to `value` WITHOUT emitting its signal — a value the code
     chose must not be recorded as a value the user chose."""
@@ -876,12 +870,35 @@ class ShareDialog(QDialog):
         self.status.setText(" · ".join(x for x in (message, warning) if x))
 
     def _sync_signature_place(self) -> None:
-        """Keep the signature out from under the title plate: the corner the
-        plate is anchored in is not offered, and a choice on it swaps sides."""
-        plate = self._plate()
-        drawn = bool(plate.designation or plate.common or plate.credit)
-        place = _ANCHOR_PLACE.get(self._anchor_box.currentData()) if drawn else None
-        self._signature.disable_place(place)
+        """Keep the signature clear of the title plate by FOOTPRINT: every place
+        whose box would touch the plate's real rectangle (a band is the full
+        width, a long credit reaches across) is taken out of play. Measured at
+        the FILE's size, so preview and file agree on the place."""
+        from ..core.signature import (MARGIN_FRAC, PLACES, SignatureSpec,
+                                      signature_box, spec_from_settings)
+        from ..signature_store import load_signature
+        from .plate_render import plate_footprint
+        from .signature_render import DETAILS_HEIGHT_FRAC
+        taken: list[str] = []
+        s = self._settings
+        png = load_signature(s.signature_path) if s.signature_path else None
+        if png is not None:
+            w, h = self._export_pixel_size()
+            foot = plate_footprint(self._plate(), self._style(), w, h)
+            if foot is not None:
+                gap = round(MARGIN_FRAC * min(w, h))
+                fx0, fy0, fx1, fy1 = foot
+                spec = spec_from_settings(s)
+                has_text = bool(spec.details and capture_details(self._metadata))
+                for place in PLACES:
+                    x, y, bw, bh = signature_box(
+                        w, h, SignatureSpec(spec.path, place, spec.size, spec.opacity,
+                                            spec.details and has_text),
+                        png.size[0] / max(png.size[1], 1), DETAILS_HEIGHT_FRAC)
+                    if (x < fx1 + gap and x + bw > fx0 - gap
+                            and y < fy1 + gap and y + bh > fy0 - gap):
+                        taken.append(place)
+        self._signature.disable_places(taken)
 
     def _refresh_preview(self) -> None:
         self._sync_signature_place()
