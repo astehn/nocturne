@@ -102,12 +102,34 @@ def test_missing_png_turns_off_with_note(qtbot, tmp_path):
     s = Settings()
     s.signature_path = str(tmp_path / "gone.png")
     c, _, saves, picks = _make(qtbot, tmp_path, settings=s)
+    seen = []
+    c.changed.connect(lambda: seen.append(1))
     c._switch.click()
     assert not c.is_on() and c._block.isHidden()
     assert not c._note.isHidden() and c._note.text() == NOTE_MISSING
+    assert picks == [] and seen == []
+    assert s.signature_path == "" and saves
+
+
+def test_missing_png_second_switch_on_reaches_picker(qtbot, tmp_path):
+    s = Settings()
+    s.signature_path = str(tmp_path / "gone.png")
+    c, _, _, picks = _make(qtbot, tmp_path, settings=s)
+    c._switch.click()
     assert picks == []
+    c._switch.click()
+    assert picks == [1] and c.is_on()
+    assert s.signature_path.endswith("signature.png")
+
+
+def test_set_on_with_missing_png_shows_note(qtbot, tmp_path):
+    s = Settings()
+    s.signature_path = str(tmp_path / "gone.png")
+    c, *_ = _make(qtbot, tmp_path, settings=s)
     c.set_on(True)
     assert not c.is_on() and c.spec() is None
+    assert c._note.text() == NOTE_MISSING and not c._note.isHidden()
+    assert s.signature_path == ""
 
 
 def test_no_alpha_note(qtbot, tmp_path):
@@ -129,13 +151,31 @@ def test_unreadable_file_shows_note_and_stays_off(qtbot, tmp_path):
 @pytest.mark.parametrize("selected,disabled,expected", [
     ("bl", "bl", "br"), ("br", "br", "bl"), ("bc", "bc", "br"), ("tl", "br", "tl")])
 def test_disable_place_moves_selection_to_opposite_corner(qtbot, tmp_path, selected, disabled, expected):
-    c, s, *_ = _make(qtbot, tmp_path)
+    from nocturne.core.signature import PLACES
+    c, s, saves, _ = _make(qtbot, tmp_path)
     c._switch.click()
     c._place.setCurrentText(selected)
+    n = len(saves)
+    seen = []
+    c.changed.connect(lambda: seen.append(1))
     c.disable_place(disabled)
-    assert c._place.currentText() == expected and s.signature_place == expected
-    from nocturne.core.signature import PLACES
+    assert c._place.currentText() == expected
+    assert c.spec().place == expected
+    assert s.signature_place == selected and len(saves) == n and seen == []
     btn = c._place.buttons()[PLACES.index(disabled)]
     assert not btn.isEnabled()
     c.disable_place(None)
     assert btn.isEnabled()
+    assert c._place.currentText() == selected and c.spec().place == selected
+    assert s.signature_place == selected
+
+
+def test_choosing_a_place_while_one_is_disabled_is_saved(qtbot, tmp_path):
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c._place.setCurrentText("bl")
+    c.disable_place("bl")
+    c._place.setCurrentText("tr")
+    assert s.signature_place == "tr"
+    c.disable_place(None)
+    assert c.spec().place == "tr"

@@ -6,6 +6,7 @@ on/off is per picture, so the owner restores it with `set_on`.
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 from typing import Callable
 
@@ -73,6 +74,7 @@ class SignatureControls(QWidget):
         self._save = save_settings
         self._choose = choose_file or self._default_choose
         self._loading = False
+        self._disabled: str | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -161,6 +163,8 @@ class SignatureControls(QWidget):
     def set_on(self, on: bool) -> None:
         """Restore state without the picker or a `changed`. Stays off when no
         usable PNG is stored."""
+        if on and self._s.signature_path and not self._has_png():
+            self._forget_missing()
         on = bool(on) and self._has_png()
         self._switch.blockSignals(True)
         self._switch.setChecked(on)
@@ -172,17 +176,33 @@ class SignatureControls(QWidget):
     def spec(self) -> SignatureSpec | None:
         if not self.is_on() or not self._has_png():
             return None
-        return spec_from_settings(self._s)
+        return dataclasses.replace(spec_from_settings(self._s), place=self._effective_place())
 
     def disable_place(self, place: str | None) -> None:
         """Take a place out of play (Share's caption plate sits there). A
         selection on it moves to the opposite side."""
+        self._disabled = place
         for p, btn in zip(PLACES, self._place.buttons()):
             btn.setEnabled(p != place)
-        if place is not None and self._place.currentText() == place:
-            self._place.setCurrentText(_OPPOSITE[place])
+        # Display and export the swap, but leave the saved choice alone: Share's
+        # plate is a per-dialog collision, not the user's setting for Export.
+        self._loading = True
+        self._place.setCurrentText(self._effective_place())
+        self._loading = False
 
     # -- internals -------------------------------------------------------------
+    def _effective_place(self) -> str:
+        chosen = self._s.signature_place if self._s.signature_place in PLACES else "br"
+        return _OPPOSITE[chosen] if chosen == self._disabled else chosen
+
+    def _forget_missing(self) -> None:
+        """A stored PNG that is gone is forgotten, so the next switch-on opens
+        the picker instead of repeating the note for ever."""
+        self._s.signature_path = ""
+        self._save()
+        self._refresh_thumb()
+        self._show_note(NOTE_MISSING)
+
     def _has_png(self) -> bool:
         return bool(self._s.signature_path) and os.path.isfile(self._s.signature_path)
 
@@ -231,7 +251,7 @@ class SignatureControls(QWidget):
             return
         if self._s.signature_path and not os.path.isfile(self._s.signature_path):
             self._revert_off()
-            self._show_note(NOTE_MISSING)
+            self._forget_missing()
             return
         if not self._s.signature_path:
             if not self._pick():
