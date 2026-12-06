@@ -178,7 +178,10 @@ def test_a_spent_send_stays_spent_across_a_reopen(qtbot):
     p.wall_btn.click()
     p.wall_finished(True, "Sent. It will appear once it has been looked at.")
     assert not p.gallery_dialog.isVisible()
-    p.gallery_btn.click()
+    assert not p.gallery_btn.isEnabled(), "spent: the button is off until the picture changes"
+    p.gallery_sync(True)                      # a sync (export done, busy sweep) must not wake it
+    assert not p.gallery_btn.isEnabled()
+    p.gallery_dialog.open()                   # the window itself still says why
     qtbot.waitUntil(p.gallery_dialog.isVisible, timeout=2000)
     assert not p.wall_btn.isEnabled()
     assert "checked" in p.gallery_hint.text()
@@ -794,3 +797,24 @@ def test_every_kind_of_export_wakes_share(qtbot, tmp_path, monkeypatch, fmt):
     assert all((tmp_path / f).exists() for f in written), "fixture: nothing was exported"
     assert win._panel.gallery_btn.isEnabled()
     assert win._panel.gallery_hint.text() == "Your exported picture in the public gallery."
+
+
+def test_a_rebuilt_panel_for_a_sent_picture_keeps_the_gallery_button_off(qtbot):
+    p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None,
+               gallery_ready=True, wall_state={"state": "sent"})
+    assert not p.gallery_btn.isEnabled()
+    q = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None,
+               gallery_ready=True)           # a changed picture starts fresh
+    assert q.gallery_btn.isEnabled()
+
+
+def test_mono_export_shows_no_colour_space_section(qtbot):
+    colour = _panel(qtbot)
+    colour.show()
+    assert colour.space_box.isVisible() and colour.space_note.isVisible()
+    mono = _panel(qtbot, mono=True)
+    mono.show()
+    assert not mono.space_box.isVisible() and not mono.space_note.isVisible()
+    assert not any(lab.text() == "COLOUR SPACE" or lab.text() == "Colour space"
+                   for lab in mono.findChildren(QLabel) if lab.isVisible())
+    assert mono.space_box.currentText() == "sRGB", "and export still tags sRGB"

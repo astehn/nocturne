@@ -1464,10 +1464,12 @@ def build_panel(
         card = QVBoxLayout(w.options_card)
         card.setContentsMargins(10, 8, 10, 8)
         card.setSpacing(4)
-        card.addWidget(section_label("Colour space"))
+        space_label = section_label("Colour space")
+        card.addWidget(space_label)
         card.addWidget(space_box)
         card.addWidget(space_note)
         sig_host = QWidget()
+        sig_host.setObjectName("panelHost")
         w.signature_slot = QVBoxLayout(sig_host)
         w.signature_slot.setContentsMargins(0, 0, 0, 0)
         card.addWidget(sig_host)
@@ -1480,6 +1482,10 @@ def build_panel(
             w.options_card.setVisible(fmt != "FITS")
             sig_host.setVisible(fmt in ("TIFF (16-bit)", "PNG")
                                 and w.signature_slot.count() > 0)
+            # Mono: no colour space to choose (spec 2026-12-06, settled).
+            space_label.setVisible(not mono)
+            space_box.setVisible(not mono)
+            space_note.setVisible(not mono)
             w.burn_row.setVisible(fmt == "PNG" and w._burn_available)
             if w.split_note is not None:
                 w.split_note.setVisible(fmt == _LAYERS_FORMAT)
@@ -1629,6 +1635,7 @@ def build_panel(
                     # what happened, so the window has nothing left to add.
                     w.wall_note.setText("")
                     w.gallery_hint.setText(_GALLERY_SENT)
+                    w.gallery_btn.setEnabled(False)   # spent, without waiting for a sync
                     dlg.accept()
                 else:
                     w.wall_note.setText(message)
@@ -1646,7 +1653,10 @@ def build_panel(
                 knows). Enablement only: a busy sweep re-closes it, as for
                 every control _sync_step_controls touches. A send's own
                 message, once there is one, outranks the standing line."""
-                w.gallery_btn.setEnabled(bool(ready))
+                # Spent after a send, until the picture changes (a rebuilt panel
+                # for a new version starts without _wall_sent).
+                open_ = bool(ready) and not getattr(w, "_wall_sent", False)
+                w.gallery_btn.setEnabled(open_)
                 w.gallery_btn.setToolTip(_GALLERY_TIP if ready else _GALLERY_TIP_WAIT)
                 if not getattr(w, "_wall_msg_shown", False):
                     w.gallery_hint.setText(_GALLERY_HINT if ready else _GALLERY_HINT_WAIT)
