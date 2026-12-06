@@ -415,7 +415,7 @@ def _band_span(lay: dict, style, h: int, top: float) -> tuple[float, float]:
 def plate_footprint(text, style, w: int, h: int) -> tuple[float, float, float, float] | None:
     """(x0, y0, x1, y1) the plate covers ON the picture at this size, without
     painting: the full-width strip for a Solid band, otherwise the text block
-    padded by the scrim's breathing room. None when nothing is drawn, or for
+    padded by the breathing room. None when nothing is drawn, or for
     Matte, which extends the canvas instead of covering the picture."""
     load_bundled_fonts()
     if not (text.designation or text.common or text.credit):
@@ -429,15 +429,18 @@ def plate_footprint(text, style, w: int, h: int) -> tuple[float, float, float, f
     if treatment == "band":
         y0, band_h = _band_span(lay, style, h, top)
         return (0.0, y0, float(w), y0 + band_h)
-    if treatment == "scrim":
-        y0, y1 = _scrim_span(w, h, lay["block_h"], style.anchor, top)
-        return (0.0, y0, float(w), y1)
+    # Scrim: the padded text block only. Its gradient is drawn BEFORE the
+    # signature (compose_share's phases), so it is not a collision.
     pad = h * _PAD
     return (left - pad, top - pad, left + lay["block_w"] + pad, top + lay["block_h"] + pad)
 
 
-def draw_plate(image: QImage, text, style) -> QImage:
+def draw_plate(image: QImage, text, style, *, phase: str = "all") -> QImage:
     """Paint the plate onto a COPY of `image` and return it.
+
+    `phase` splits the Scrim in two so a signature can sit between them: the
+    gradient ("background"), then the text ("text"). "all" is both, and the
+    only phase the other treatments use (a solid band must hide the mark).
 
     `style` is duck-typed rather than imported: the renderer and core/presets.py
     were built in either order, and core must not learn about Qt to be painted.
@@ -473,7 +476,11 @@ def draw_plate(image: QImage, text, style) -> QImage:
 
     band_top = top - pad
     if treatment == "scrim":
-        _scrim(p, w, h, block_h, style.anchor, top)
+        if phase != "text":
+            _scrim(p, w, h, block_h, style.anchor, top)
+        if phase == "background":
+            p.end()
+            return out
     elif treatment == "band":
         # Measured share_render's way and then the block centred in it, because
         # the promise Data makes is that the band does not MOVE. Growing only

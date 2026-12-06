@@ -84,22 +84,51 @@ def test_preview_and_file_signature_same_relative_box(qapp, tmp_path):
     assert abs(a0 / aw * bw - b0) <= 1 and abs(a1 / aw * bw - b1) <= 1
 
 
-def test_signature_under_plate_order(qapp, tmp_path):
-    """The plate is drawn after: where plate text and signature overlap the
-    plate's pixels win, so the result equals plate-over-signed-base."""
+def test_signature_under_solid_band_order(qapp, tmp_path):
+    """A solid band is drawn after the mark: where they overlap the band wins,
+    so the result equals band-over-signed-base (a band must not hide nothing)."""
     f = _frame()
     spec = SignatureSpec(path=_png(tmp_path), place="br", size=0.25, opacity=1.0)
     plate = PlateText("NGC 7000", "North America", "me")
-    both = _arr(compose_share(f, CROP, plate, longest_edge=None, signature=(spec, "")))
-    # reference: sign first (no plate), then draw the plate on that image
     from nocturne.ui.plate_render import draw_plate
     from nocturne.ui.share_render import _sign, qimage_from_rgb8
     from nocturne.core.presets import preset_by_name
-    ref = draw_plate(_sign(qimage_from_rgb8(f), spec, ""), plate, preset_by_name("Scrim"))
+    band = preset_by_name("Data")
+    both = _arr(compose_share(f, CROP, plate, longest_edge=None, style=band,
+                              signature=(spec, "")))
+    ref = draw_plate(_sign(qimage_from_rgb8(f), spec, ""), plate, band)
     assert np.array_equal(both, _arr(ref))
-    # and it is NOT the reverse order
-    rev = _sign(draw_plate(qimage_from_rgb8(f), plate, preset_by_name("Scrim")), spec, "")
+    rev = _sign(draw_plate(qimage_from_rgb8(f), plate, band), spec, "")
     assert not np.array_equal(both, _arr(rev))
+
+
+def test_scrim_gradient_goes_under_the_signature_and_text_over(qapp, tmp_path):
+    f = _frame()
+    spec = SignatureSpec(path=_png(tmp_path), place="br", size=0.25, opacity=1.0)
+    plate = PlateText("NGC 7000", "North America", "me")
+    from nocturne.ui.plate_render import draw_plate
+    from nocturne.ui.share_render import _sign, qimage_from_rgb8
+    from nocturne.core.presets import preset_by_name
+    scrim = preset_by_name("Scrim")
+    both = _arr(compose_share(f, CROP, plate, longest_edge=None, signature=(spec, "")))
+    base = qimage_from_rgb8(f)
+    ref = draw_plate(_sign(draw_plate(base, plate, scrim, phase="background"), spec, ""),
+                     plate, scrim, phase="text")
+    assert np.array_equal(both, _arr(ref))
+    # the mark is NOT dimmed by the gradient: its bright pixels stay full strength
+    signed_only = _arr(compose_share(f, CROP, "", longest_edge=None, signature=(spec, "")))
+    x0, y0, x1, y1 = _changed_box(_arr(base), signed_only)
+    assert both[y0:y1, x0:x1].max() == 255
+
+
+def test_default_scrim_bottom_centre_keeps_signature_at_br(qtbot, tmp_path):
+    d, _ = _dlg(qtbot, tmp_path, signature_place="br")
+    d._signature.set_on(True)
+    d._set_caption(True)
+    d._anchor_box.setCurrentIndex(d._anchor_box.findData("bottom-centre"))
+    d._treatment_box.setCurrentIndex(d._treatment_box.findData("scrim"))
+    d._refresh_preview()
+    assert d._signature.spec().place == "br"
 
 
 def test_share_switch_starts_off_settings_shared(qtbot, tmp_path):
@@ -151,14 +180,25 @@ def test_plate_and_signature_rects_disjoint(qtbot, tmp_path, treatment, credit):
         img = d._compose(snap)
         spec, _t = snap[-1]
         sx, sy, sw, sh = signature_box(img.width(), img.height(), spec, 40 / 12, 0)
-        # the rectangle the plate really covers, from the pixels it changed
+        # the pixels the plate really draws. Scrim: its TEXT only, since the
+        # gradient is drawn under the mark; band/shadow: everything it changes.
         d._signature.set_on(False)
-        with_plate = _arr(d._compose(d._snapshot()))
-        d._set_caption(False)
-        bare = _arr(d._compose(d._snapshot()))
-        d._set_caption(True)
+        if treatment == "scrim":
+            from nocturne.ui.plate_render import draw_plate
+            d._set_caption(False)
+            bare_img = d._compose(d._snapshot())
+            d._set_caption(True)
+            bg = draw_plate(bare_img, d._plate(), d._style(), phase="background")
+            txt = draw_plate(bg, d._plate(), d._style(), phase="text")
+            changed = (_arr(txt) != _arr(bg)).any(axis=2)
+        else:
+            with_plate = _arr(d._compose(d._snapshot()))
+            d._set_caption(False)
+            bare = _arr(d._compose(d._snapshot()))
+            d._set_caption(True)
+            changed = (with_plate != bare).any(axis=2)
         d._signature.set_on(True)
-        changed = (with_plate != bare).any(axis=2)
+        assert changed.any()
         sig_hit = changed[sy:sy + sh, sx:sx + sw].any()
         assert not sig_hit, (treatment, anchor, spec.place, len(credit))
         foot = plate_footprint(d._plate(), d._style(), img.width(), img.height())

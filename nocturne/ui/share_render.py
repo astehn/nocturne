@@ -99,6 +99,14 @@ def compose_share(rgb8: np.ndarray, crop, caption,
         image = image.scaled(
             out_w, out_h, Qt.AspectRatioMode.IgnoreAspectRatio,
             Qt.TransformationMode.SmoothTransformation)
+    plate = not isinstance(caption, str) and bool(
+        caption.designation or caption.common or caption.credit)
+    plate_style = (style or preset_by_name("Scrim")) if plate else None
+    # A scrim's gradient goes UNDER the signature (the mark stays at full
+    # strength on it), the text over it; a solid band goes over the mark.
+    scrim = plate and str(getattr(plate_style, "treatment", "scrim")) == "scrim"
+    if scrim and signature is not None:
+        image = draw_plate(image, caption, plate_style, phase="background")
     if signature is not None:
         image = _sign(image, *signature)
     if isinstance(caption, str):
@@ -109,7 +117,8 @@ def compose_share(rgb8: np.ndarray, crop, caption,
         return image
     if not (caption.designation or caption.common or caption.credit):
         return image                     # an empty plate is no plate, not a bar
-    return draw_plate(image, caption, style or preset_by_name("Scrim"))
+    return draw_plate(image, caption, plate_style,
+                      phase="text" if scrim and signature is not None else "all")
 
 
 def _sign(image: QImage, spec, details_text: str) -> QImage:
