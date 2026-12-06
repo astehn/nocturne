@@ -2,9 +2,11 @@
 line under it). GUI thread: it needs QPainter and the bundled fonts."""
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 
 from ..core.signature import SignatureLayer, SignatureSpec, signature_box
 from ..signature_store import load_signature
@@ -23,11 +25,33 @@ def _details_font(px: float) -> QFont:
     return font
 
 
+_MIN_FONT_FRAC = 0.55   # of the nominal size: smaller than this is not a caption any more
+
+
+def _fit_line(text: str, px: float, width: float) -> tuple[QFont, str]:
+    """The line inside `width`: shrink the font first (a caption that is a
+    little long should still read whole), and only past the floor elide the
+    END, so the first characters (the target) always survive."""
+    font = _details_font(px)
+    floor = max(1.0, px * _MIN_FONT_FRAC)
+    cur = px
+    while QFontMetricsF(font).horizontalAdvance(text) > width and cur > floor:
+        cur = max(floor, cur - max(0.5, cur * 0.05))
+        font = _details_font(cur)
+    fm = QFontMetricsF(font)
+    if fm.horizontalAdvance(text) > width:
+        text = fm.elidedText(text, Qt.TextElideMode.ElideRight, width)
+    return font, text
+
+
 def render_signature_layer(width: int, height: int, spec: SignatureSpec,
                            details_text: str) -> SignatureLayer | None:
     png = load_signature(spec.path)
     if png is None:
         return None
+    if spec.details and not details_text:
+        # Nothing to say: no band at all, not a blank gap under the mark.
+        spec = dataclasses.replace(spec, details=False)
     pw, ph = png.size
     x, y, bw, bh = signature_box(width, height, spec, pw / max(ph, 1),
                                  DETAILS_HEIGHT_FRAC)
@@ -54,7 +78,8 @@ def render_signature_layer(width: int, height: int, spec: SignatureSpec,
         dx = bw - dw
     p.drawImage(QRectF(dx, 0, dw, dh), src)
     if text and line_h > 0:
-        p.setFont(_details_font(line_h * 0.78))
+        font, text = _fit_line(text, line_h * 0.78, bw)
+        p.setFont(font)
         p.setPen(QColor(255, 255, 255))
         align = (Qt.AlignmentFlag.AlignLeft if spec.place in ("tl", "bl")
                  else Qt.AlignmentFlag.AlignHCenter if spec.place == "bc"

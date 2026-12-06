@@ -10,7 +10,7 @@ import dataclasses
 import os
 from typing import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
@@ -31,6 +31,8 @@ PICKER_FILTER = "Images (*.png *.tif *.tiff *.webp)"
 NOTE_MISSING = "Signature PNG not found — choose it again"
 NOTE_NO_ALPHA = "This PNG has no transparency, so it will show as a box"
 NOTE_UNREADABLE = "Could not read that file — choose another"
+
+SAVE_DEBOUNCE_MS = 400    # a slider drag is dozens of ticks; one write at the end
 
 _PLACE_LABELS = ("↖", "↗", "↙", "Centre", "↘")
 _THUMB = (110, 36)
@@ -75,6 +77,17 @@ class SignatureControls(QWidget):
         self._choose = choose_file or self._default_choose
         self._loading = False
         self._disabled: str | None = None
+        # A slider drag changes the setting on every tick; writing settings.json
+        # each time made the drag stutter. `changed` stays immediate (the canvas
+        # follows the slider), only the SAVE waits. A one-item list, so the
+        # destroyed hook can read it after the widget is gone.
+        self._pending = [False]
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(SAVE_DEBOUNCE_MS)
+        self._save_timer.timeout.connect(self.flush_save)
+        self.destroyed.connect(
+            lambda *_a, pending=self._pending, save=save_settings: pending[0] and save())
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -178,6 +191,17 @@ class SignatureControls(QWidget):
             return None
         return dataclasses.replace(spec_from_settings(self._s), place=self._effective_place())
 
+    def flush_save(self) -> None:
+        """Write any setting change still waiting for the debounce."""
+        self._save_timer.stop()
+        if self._pending[0]:
+            self._pending[0] = False
+            self._save()
+
+    def hideEvent(self, e) -> None:    # leaving the step must not lose the last tick
+        self.flush_save()
+        super().hideEvent(e)
+
     def disable_place(self, place: str | None) -> None:
         """Take a place out of play (Share's caption plate sits there). A
         selection on it moves to the opposite side."""
@@ -269,7 +293,8 @@ class SignatureControls(QWidget):
             return
         for k, v in kw.items():
             setattr(self._s, k, v)
-        self._save()
+        self._pending[0] = True
+        self._save_timer.start()
         self.changed.emit()
 
     def _on_place(self, place: str) -> None:

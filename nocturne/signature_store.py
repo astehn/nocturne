@@ -27,8 +27,24 @@ def store_signature(src_path: str, home: str | None = None) -> str:
     return dest
 
 
+_cache: tuple | None = None   # (key, image): one signature is in use at a time
+
+
 def load_signature(path: str) -> "Image.Image | None":
-    """RGBA, downscaled if over 20 MP; None if missing or unreadable."""
+    """RGBA, downscaled if over 20 MP; None if missing or unreadable.
+
+    Cached on (path, mtime, size): the Export canvas re-renders the layer on
+    every slider tick, and decoding the PNG each time made the drag stutter.
+    A copy is returned, so a caller that edits it (thumbnail() does) cannot
+    poison the cache."""
+    global _cache
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (path, st.st_mtime_ns, st.st_size)
+    if _cache is not None and _cache[0] == key:
+        return _cache[1].copy()
     try:
         with Image.open(path) as im:
             out = im.convert("RGBA")
@@ -38,7 +54,8 @@ def load_signature(path: str) -> "Image.Image | None":
     if w * h > MAX_PIXELS:
         k = (MAX_PIXELS / (w * h)) ** 0.5
         out = out.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
-    return out
+    _cache = (key, out)
+    return out.copy()
 
 
 def has_alpha(path: str) -> bool:

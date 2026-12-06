@@ -53,3 +53,21 @@ def test_has_alpha(tmp_path):
     assert has_alpha(_png(tmp_path / "a.png", "RGBA"))
     assert not has_alpha(_png(tmp_path / "b.png", "RGB"))
     assert not has_alpha(str(tmp_path / "missing.png"))
+
+
+def test_load_signature_is_cached_on_path_mtime_size(tmp_path, monkeypatch):
+    from PIL import Image
+    from nocturne import signature_store as st
+    p = tmp_path / "s.png"
+    Image.new("RGBA", (10, 4), (1, 2, 3, 255)).save(p)
+    opens = []
+    real = Image.open
+    monkeypatch.setattr(st.Image, "open", lambda *a, **k: (opens.append(1), real(*a, **k))[1])
+    a = st.load_signature(str(p))
+    b = st.load_signature(str(p))
+    assert len(opens) == 1, "second load is served from the cache"
+    a.thumbnail((2, 2))                      # a caller editing its copy ...
+    assert st.load_signature(str(p)).size == (10, 4) == b.size   # ... leaves the cache whole
+    Image.new("RGBA", (12, 4), (9, 9, 9, 255)).save(p)           # changed file: re-read
+    assert st.load_signature(str(p)).size == (12, 4)
+    assert len(opens) == 2

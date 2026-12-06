@@ -77,7 +77,12 @@ def test_controls_write_settings_and_emit_changed(qtbot, tmp_path):
     assert s.signature_opacity == pytest.approx(0.50) and c._opacity_val.text() == "50 %"
     c._details.click()
     assert s.signature_details is True
-    assert len(seen) == 4 and len(saves) - n == 4
+    assert len(seen) == 4, "changed stays immediate: the canvas follows the slider"
+    assert len(saves) == n, "the SAVE waits for the debounce"
+    c.flush_save()
+    assert len(saves) - n == 1, "four ticks, one write"
+    c.flush_save()
+    assert len(saves) - n == 1, "nothing pending, nothing written"
     spec = c.spec()
     assert (spec.place, spec.size, spec.opacity, spec.details) == ("tl", 0.20, 0.50, True)
 
@@ -179,3 +184,36 @@ def test_choosing_a_place_while_one_is_disabled_is_saved(qtbot, tmp_path):
     assert s.signature_place == "tr"
     c.disable_place(None)
     assert c.spec().place == "tr"
+
+
+def test_save_debounced_then_written_by_timer(qtbot, tmp_path):
+    c, s, saves, _ = _make(qtbot, tmp_path)
+    c._switch.click()
+    n = len(saves)
+    for v in range(10, 30):
+        c._size.setValue(v)
+    assert len(saves) == n
+    qtbot.waitUntil(lambda: len(saves) == n + 1, timeout=3000)
+    qtbot.wait(600)
+    assert len(saves) == n + 1
+
+
+def test_pending_save_flushed_on_hide(qtbot, tmp_path):
+    c, s, saves, _ = _make(qtbot, tmp_path)
+    c._switch.click()
+    n = len(saves)
+    c._size.setValue(22)
+    c.hide()
+    assert len(saves) == n + 1
+
+
+def test_pending_save_flushed_on_destroy(qtbot, tmp_path):
+    import shiboken6
+    c, s, saves, _ = _make(qtbot, tmp_path)
+    c._switch.click()
+    n = len(saves)
+    c._size.setValue(22)
+    # Deleted while still shown, as a panel rebuild does: no hide first.
+    c.setParent(None)
+    shiboken6.delete(c)
+    assert len(saves) == n + 1
