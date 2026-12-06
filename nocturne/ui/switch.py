@@ -47,12 +47,27 @@ class Switch(QAbstractButton):
         p.end()
 
 
+class _ClickLabel(QLabel):
+    """The old checkbox's text was a click target; keep that for its switch."""
+
+    def __init__(self, text: str, switch: Switch) -> None:
+        super().__init__(text)
+        self._switch = switch
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self._switch.isEnabled():
+            self._switch.click()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+
 def switch_row(label: str, switch: Switch) -> QWidget:
-    """Label on the left, the switch on the right."""
+    """Label on the left, the switch on the right. Clicking the label toggles."""
     row = QWidget()
     lay = QHBoxLayout(row)
     lay.setContentsMargins(0, 0, 0, 0)
-    lay.addWidget(QLabel(label), 1)
+    lay.addWidget(_ClickLabel(label, switch), 1)
     lay.addWidget(switch, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     switch.setAccessibleName(label)
     return row
