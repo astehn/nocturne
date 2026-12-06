@@ -110,10 +110,13 @@ def test_the_space_note_is_the_short_one(qtbot):
 
 # --- notes that appear only when they matter ------------------------------------
 
-def test_burn_annotations_is_hidden_until_main_window_shows_it(qtbot):
+def test_burn_annotations_is_a_switch_hidden_until_main_window_offers_it(qtbot):
+    from nocturne.ui.switch import Switch
     p = _panel(qtbot)
+    assert isinstance(p.burn_annotations, Switch)
     assert not p.burn_annotations.isVisibleTo(p)
-    assert p.burn_annotations.text() == "Burn annotations (PNG)"
+    p.format_box.setCurrentText("PNG")
+    assert not p.burn_annotations.isVisibleTo(p), "PNG alone is not enough: not solved"
 
 
 def test_the_star_split_note_shows_only_for_layers_without_a_tool(qtbot):
@@ -142,7 +145,7 @@ def test_no_gallery_button_without_gallery_fields(qtbot):
 
 def test_the_gallery_button_and_its_line(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", gallery_ready=True)
-    assert p.gallery_btn.text() == "Share to the gallery…"
+    assert p.gallery_btn.text() == "Send to the gallery…"
     assert not p.gallery_btn.icon().isNull(), "the upload icon"
     assert p.gallery_hint.text() == "Your exported picture in the public gallery."
 
@@ -150,12 +153,12 @@ def test_the_gallery_button_and_its_line(qtbot):
 def test_the_gallery_block_lives_in_the_dialog_not_the_panel(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a")
     assert isinstance(p.gallery_dialog, QDialog)
-    for w in (p.wall_consent, p.wall_btn, p.wall_note):
+    for w in (p.wall_btn, p.wall_note):
         assert p.gallery_dialog.isAncestorOf(w)
     assert not p.gallery_dialog.isVisible()
     words = " ".join(l.text() for l in p.gallery_dialog.findChildren(QLabel))
-    assert "looked at before it appears" in words
-    assert "The gallery will show: NGC 7000" in words
+    assert "checked before it appears" in words
+    assert "NGC 7000" in words and "by @a" in words
 
 
 def test_the_button_opens_the_dialog_and_cancel_closes_it(qtbot):
@@ -172,14 +175,16 @@ def test_a_spent_send_stays_spent_across_a_reopen(qtbot):
                gallery_ready=True)
     p.show()
     p.gallery_btn.click()
-    p.wall_consent.setChecked(True)
     p.wall_btn.click()
     p.wall_finished(True, "Sent. It will appear once it has been looked at.")
-    p.gallery_dialog.cancel_btn.click()
-    p.gallery_btn.click()
+    assert not p.gallery_dialog.isVisible()
+    assert not p.gallery_btn.isEnabled(), "spent: the button is off until the picture changes"
+    p.gallery_sync(True)                      # a sync (export done, busy sweep) must not wake it
+    assert not p.gallery_btn.isEnabled()
+    p.gallery_dialog.open()                   # the window itself still says why
     qtbot.waitUntil(p.gallery_dialog.isVisible, timeout=2000)
-    assert not p.wall_btn.isEnabled() and not p.wall_consent.isEnabled()
-    assert "looked at" in p.wall_note.text()
+    assert not p.wall_btn.isEnabled()
+    assert "checked" in p.gallery_hint.text()
     p.gallery_dialog.cancel_btn.click()
 
 
@@ -187,7 +192,6 @@ def test_the_outcome_also_reaches_the_panel_line(qtbot):
     """The dialog can be closed while a send is in flight; its answer must
     still land somewhere the user can read it."""
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None)
-    p.wall_consent.setChecked(True)
     p.wall_btn.click()
     p.wall_finished(False, "Could not reach the gallery: timed out")
     assert p.gallery_hint.text() == "Could not reach the gallery: timed out"
@@ -215,15 +219,21 @@ def test_save_as_preset_is_no_longer_on_enhancements(qtbot):
 
 
 def test_the_order_top_to_bottom(qtbot):
-    """B1: Format, Colour space, note, Burn, split note, gallery, preset."""
+    """Format, options card (colour space, note, burn / split note), Last export
+    (Saved line, gallery), preset. Burn (PNG) and the split note (Layers) are
+    never up together, so the order is checked once for each."""
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", split_enabled=False)
-    p.format_box.setCurrentText("Starless + Stars (two TIFFs)")
-    p.burn_annotations.setVisible(True)
+    p.set_burn_available(True)
+    p.show_last_export(True)
     p.resize(360, 900); p.show(); qtbot.waitExposed(p)
-    seq = [p.format_box, p.space_box, p.space_note, p.burn_annotations, p.split_note,
-           p.gallery_btn, p.gallery_hint, p.save_preset_btn, p.save_preset_hint]
-    ys = [w.mapTo(p, w.rect().topLeft()).y() for w in seq]
-    assert ys == sorted(ys) and len(set(ys)) == len(ys), ys
+    for fmt, extra in (("PNG", p.burn_annotations),
+                       ("Starless + Stars (two TIFFs)", p.split_note)):
+        p.format_box.setCurrentText(fmt)
+        seq = [p.format_box, p.options_card, p.space_box, p.space_note, extra,
+               p.gallery_btn, p.gallery_hint,
+               p.save_preset_btn, p.save_preset_hint]
+        ys = [w.mapTo(p, w.rect().topLeft()).y() for w in seq]
+        assert ys == sorted(ys) and len(set(ys)) == len(ys), (fmt, ys)
 
 
 # --- in the real window -------------------------------------------------------------
@@ -245,8 +255,11 @@ def test_burn_annotations_shows_only_with_a_plate_solve(qtbot, tmp_path, solved)
         _solve(win)
     win._go_to_id("export", user_initiated=False)
     p = win._panel
+    p.format_box.setCurrentText("PNG")      # PNG only (Andreas, 2026-12-06)
     assert p.burn_annotations.isVisibleTo(p) is solved
     assert p.burn_annotations.isEnabled(), "shown means usable, as before"
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    assert not p.burn_annotations.isVisibleTo(p)
 
 
 def test_a_ticked_burn_still_reaches_the_png_export(qtbot, tmp_path, monkeypatch):
@@ -380,23 +393,19 @@ def test_a_rebuild_mid_send_cannot_send_twice_and_the_answer_lands(qtbot, tmp_pa
     win._async_enabled = True
     gate, _ = _held_submit(monkeypatch)
     old = win._panel
-    old.wall_consent.setChecked(True)
     old.wall_btn.click()
     win._rebuild_panel(); qtbot.wait(20)
     new = win._panel
     assert new is not old
-    new.wall_consent.setChecked(True)
     assert not new.wall_btn.isEnabled(), "Send came back on the rebuilt panel mid-send"
     assert new.gallery_hint.text() == "Sending…"
     gate.set()
-    qtbot.waitUntil(lambda: "looked at" in new.gallery_hint.text(), timeout=4000)
-    assert "looked at" in new.wall_note.text()
-    assert not new.wall_btn.isEnabled() and not new.wall_consent.isEnabled(), "spent"
+    qtbot.waitUntil(lambda: "checked" in new.gallery_hint.text(), timeout=4000)
+    assert not new.wall_btn.isEnabled(), "spent"
     win._rebuild_panel()
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert not p.wall_btn.isEnabled(), "a sent picture is spent across rebuilds"
-    assert "looked at" in p.gallery_hint.text()
+    assert "checked" in p.gallery_hint.text()
 
 
 def test_a_failed_send_survives_a_rebuild_and_can_be_retried(qtbot, tmp_path, monkeypatch):
@@ -404,14 +413,12 @@ def test_a_failed_send_survives_a_rebuild_and_can_be_retried(qtbot, tmp_path, mo
     win._async_enabled = True
     gate, answer = _held_submit(monkeypatch)
     answer["r"] = (False, "Could not reach the gallery: timed out")
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     gate.set()
     qtbot.waitUntil(lambda: "Could not" in win._panel.gallery_hint.text(), timeout=4000)
     win._rebuild_panel()
     p = win._panel
     assert "Could not" in p.gallery_hint.text()
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "a failure must leave the retry"
 
 
@@ -420,7 +427,6 @@ def test_the_send_state_belongs_to_one_picture(qtbot, tmp_path, monkeypatch):
     win = _export_win(qtbot, tmp_path)
     win._async_enabled = True
     gate, _ = _held_submit(monkeypatch)
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     win._dirty = False
     (tmp_path / "b").mkdir()
@@ -430,22 +436,20 @@ def test_the_send_state_belongs_to_one_picture(qtbot, tmp_path, monkeypatch):
     gate.set(); qtbot.wait(300)
     win._go_to_id("export", user_initiated=False)
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "the old picture's send spent the new one"
-    assert "looked at" not in p.gallery_hint.text()
+    assert "checked" not in p.gallery_hint.text()
 
 
 def test_the_panel_line_says_sending_while_in_flight(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None)
-    p.wall_consent.setChecked(True)
     p.wall_btn.click()
     assert p.gallery_hint.text() == "Sending…"
 
 
 def test_the_dialog_does_not_repeat_its_title(qtbot):
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a")
-    assert p.gallery_dialog.windowTitle() == "Share to the gallery"
-    assert "Share to the gallery" not in [l.text() for l in p.gallery_dialog.findChildren(QLabel)]
+    assert p.gallery_dialog.windowTitle() == "Send to the Nocturne gallery"
+    assert "Send to the Nocturne gallery" not in [l.text() for l in p.gallery_dialog.findChildren(QLabel)]
 
 
 @pytest.mark.parametrize("why", ["linear", "empty", "ok"])
@@ -486,10 +490,9 @@ def test_the_empty_preset_browser_points_at_export():
 
 def _send_and_land(qtbot, win, monkeypatch):
     gate, _ = _held_submit(monkeypatch)
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     gate.set()
-    qtbot.waitUntil(lambda: "looked at" in win._panel.gallery_hint.text(), timeout=4000)
+    qtbot.waitUntil(lambda: "checked" in win._panel.gallery_hint.text(), timeout=4000)
 
 
 def _edit(win):
@@ -508,9 +511,8 @@ def test_an_edited_picture_can_be_sent_again(qtbot, tmp_path, monkeypatch):
     _edit(win)
     assert win.project.state_token(win.project.position) != before, "fixture: no edit"
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "the changed version must be sendable"
-    assert "looked at" not in p.gallery_hint.text()
+    assert "checked" not in p.gallery_hint.text()
 
 
 def test_undoing_back_to_the_sent_version_is_spent_again(qtbot, tmp_path, monkeypatch):
@@ -521,7 +523,6 @@ def test_undoing_back_to_the_sent_version_is_spent_again(qtbot, tmp_path, monkey
     _edit(win)
     win.project.undo(); win._refresh(); win._rebuild_panel()
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert not p.wall_btn.isEnabled(), "this exact version has been sent"
 
 
@@ -530,13 +531,11 @@ def test_a_send_landing_after_an_edit_does_not_spend_the_new_version(
     win = _export_win(qtbot, tmp_path)
     win._async_enabled = True
     gate, _ = _held_submit(monkeypatch)
-    win._panel.wall_consent.setChecked(True)
     win._panel.wall_btn.click()
     win._async_enabled = False
     _edit(win)
     gate.set(); qtbot.wait(300)
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "the old version's send spent the new one"
 
 
@@ -547,10 +546,9 @@ def test_busy_sweeps_the_gallery_dialog_but_not_its_cancel(qtbot, tmp_path, monk
     win = _export_win(qtbot, tmp_path)
     _do_export(qtbot, win, monkeypatch, tmp_path)        # Share waits for an export
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "fixture: Send live before the job"
     win._set_busy(True, "Working…")
-    assert not p.wall_btn.isEnabled() and not p.wall_consent.isEnabled()
+    assert not p.wall_btn.isEnabled()
     assert not p.gallery_btn.isEnabled()
     assert p.gallery_dialog.cancel_btn.isEnabled()
     win._set_busy(False)
@@ -559,23 +557,132 @@ def test_busy_sweeps_the_gallery_dialog_but_not_its_cancel(qtbot, tmp_path, monk
 
 # --- C2 (owner's choice after testing B1, 2026-10-14) -------------------------------------
 
-OPTIONAL_HEADING = "OPTIONAL — DOESN'T SAVE YOUR PICTURE"
-
-
-def test_one_heading_over_both_extras(qtbot):
+def test_no_optional_heading(qtbot):
+    """Removed 2026-12-06: the grouping (options card, Last export, preset) says it."""
     p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a")
-    assert p.optional_heading.text() == OPTIONAL_HEADING
-    assert p.optional_heading.objectName() == "panelSectionLabel"
+    assert not hasattr(p, "optional_heading")
+    assert not any("OPTIONAL" in l.text().upper() for l in p.findChildren(QLabel))
+    import nocturne.ui.step_panels as sp
+    assert not hasattr(sp, "_OPTIONAL_HEADING")
+
+
+def test_options_card_per_format(qtbot):
+    from PySide6.QtWidgets import QVBoxLayout
+    p = _panel(qtbot, split_enabled=False)
+    p.set_burn_available(True)
     p.resize(360, 900); p.show(); qtbot.waitExposed(p)
-    ys = [w.mapTo(p, w.rect().topLeft()).y() for w in (
-        p.space_note, p.optional_heading, p.gallery_btn, p.gallery_hint,
-        p.save_preset_btn, p.save_preset_hint)]
-    assert ys == sorted(ys) and len(set(ys)) == len(ys), ys
+    assert isinstance(p.signature_slot, QVBoxLayout) and p.signature_slot.count() == 0
+    vis = lambda w: w.isVisibleTo(p)
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    assert vis(p.options_card) and vis(p.space_box) and vis(p.space_note)
+    assert not vis(p.burn_annotations) and not vis(p.split_note)
+    p.format_box.setCurrentText("PNG")
+    assert vis(p.options_card) and vis(p.space_box) and vis(p.burn_annotations)
+    assert not vis(p.split_note)
+    p.format_box.setCurrentText("FITS")
+    assert not vis(p.options_card), "FITS: no card"
+    assert not vis(p.burn_annotations)
+    p.format_box.setCurrentText("Starless + Stars (two TIFFs)")
+    assert vis(p.options_card) and vis(p.space_box) and vis(p.split_note), "unchanged rule"
+    assert not vis(p.burn_annotations)
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    assert vis(p.options_card) and not vis(p.split_note)
 
 
-def test_the_heading_stands_over_the_preset_alone_without_a_gallery(qtbot):
+def test_burn_annotations_not_offered_unsolved_even_on_png(qtbot):
     p = _panel(qtbot)
-    assert p.optional_heading.text() == OPTIONAL_HEADING
+    p.resize(360, 900); p.show(); qtbot.waitExposed(p)
+    p.format_box.setCurrentText("PNG")
+    assert not p.burn_annotations.isVisibleTo(p)
+    p.set_burn_available(True)
+    assert p.burn_annotations.isVisibleTo(p)
+    p.set_burn_available(False)
+    assert not p.burn_annotations.isVisibleTo(p)
+
+
+def test_last_export_hidden_until_export(qtbot, tmp_path, monkeypatch):
+    from tests.ui.test_export_done import _at_export, _export
+    from tests.ui.test_main_window import _make_fits
+    win = _at_export(qtbot, tmp_path)
+    win.settings.handle = "@tester"
+    win._go_to_id("levels"); win._go_to_id("export")
+    p = win._panel
+    assert not p.last_export_box.isVisibleTo(p)
+    assert [l.text() for l in p.last_export_box.findChildren(QLabel)][0] == "LAST EXPORT"
+    assert p.gallery_btn.parentWidget() is p.last_export_box
+    assert p.gallery_hint.parentWidget() is p.last_export_box
+    _export(win, monkeypatch, tmp_path / "pic.tiff")
+    p = win._panel
+    assert p.last_export_box.isVisibleTo(p)
+    assert p.gallery_btn.isEnabled()
+    # A new picture is not an exported one: the group goes again.
+    other = tmp_path / "other"; other.mkdir()
+    win.open_fits(_make_fits(other))
+    win._go_to_id("export"); qtbot.wait(20)
+    assert not win._panel.last_export_box.isVisibleTo(win._panel)
+
+
+def test_no_last_export_group_without_a_gallery(qtbot):
+    p = _panel(qtbot)
+    p.show_last_export(True)
+    assert not p.last_export_box.isVisibleTo(p), "an empty group would be a bare heading"
+
+
+def test_on_export_strings_unchanged(qtbot):
+    """Assert-unchanged against today's strings, through the regrouped panel:
+    hiding the card or the burn switch for a format must not alter what
+    `on_export` receives."""
+    got = []
+    p = _panel(qtbot, on_export=lambda f, s: got.append((f, s)))
+    p.set_burn_available(True)
+    for fmt in EXPORT_FORMATS:
+        p.format_box.setCurrentText(fmt)
+        p.export_btn.click()
+    assert got == [("TIFF (16-bit)", "sRGB"), ("PNG", "sRGB"), ("FITS", "sRGB"),
+                   ("Starless + Stars (two TIFFs)", "sRGB")]
+    got.clear()
+    p.format_box.setCurrentText("TIFF (16-bit)")
+    p.space_box.setCurrentText("Display P3")
+    p.export_btn.click()
+    assert got == [("TIFF (16-bit)", "Display P3")]
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (1440, 900 - 30 - 28)])
+def test_saved_line_stays_in_the_pinned_box_and_the_card_fits(qtbot, tmp_path, monkeypatch, size):
+    """Fit measurement (spec Part 1, 2026-12-06). The scroll zone is 208 px at
+    1280x800; with TIFF chosen and the signature off, the options card ends at
+    ~183 px WITHOUT the Signature switch row and ~203 px with it (Task 6 put the
+    row in), and the LAST EXPORT label starts at ~198 — not fully visible — so
+    the Saved line stays in the pinned description box and only the gallery
+    moved into the group. The card and Export… must be on screen (the margin
+    below the card is 4 px, not 8: the switch row took the rest)."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QApplication
+    from nocturne.ui.theme import build_stylesheet
+    from tests.ui.test_export_done import _export
+    from tests.ui.test_main_window import _make_fits, _window
+    app = QApplication.instance()
+    before = app.styleSheet()
+    app.setStyleSheet(build_stylesheet())
+    try:
+        win = _window(qtbot, tmp_path)
+        win.settings.handle = "@tester"
+        win.open_fits(_make_fits(tmp_path))
+        win.resize(*size); win.show(); qtbot.waitExposed(win)
+        win._go_to_id("export", user_initiated=False); qtbot.wait(80)
+        _export(win, monkeypatch, tmp_path / "pic.tiff"); qtbot.wait(120)
+        p = win._panel
+        assert "Saved" in p.desc_box.text() and "pic.tiff" in p.desc_box.text()
+        scroll = win._side.scroll
+        view = scroll.viewport()
+        assert scroll.verticalScrollBar().value() == 0
+        r = QRect(p.options_card.mapTo(view, p.options_card.rect().topLeft()),
+                  p.options_card.size())
+        assert view.rect().contains(r) and r.bottom() <= view.height() - 4, r.getRect()
+        eb = p.export_btn
+        assert eb.isVisible() and not scroll.isAncestorOf(eb)
+    finally:
+        app.setStyleSheet(before)
 
 
 def test_the_preset_line_says_it_does_not_save_the_picture(qtbot):
@@ -690,3 +797,24 @@ def test_every_kind_of_export_wakes_share(qtbot, tmp_path, monkeypatch, fmt):
     assert all((tmp_path / f).exists() for f in written), "fixture: nothing was exported"
     assert win._panel.gallery_btn.isEnabled()
     assert win._panel.gallery_hint.text() == "Your exported picture in the public gallery."
+
+
+def test_a_rebuilt_panel_for_a_sent_picture_keeps_the_gallery_button_off(qtbot):
+    p = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None,
+               gallery_ready=True, wall_state={"state": "sent"})
+    assert not p.gallery_btn.isEnabled()
+    q = _panel(qtbot, wall_fields=dict(FACTS), wall_handle="@a", on_wall_submit=lambda t: None,
+               gallery_ready=True)           # a changed picture starts fresh
+    assert q.gallery_btn.isEnabled()
+
+
+def test_mono_export_shows_no_colour_space_section(qtbot):
+    colour = _panel(qtbot)
+    colour.show()
+    assert colour.space_box.isVisible() and colour.space_note.isVisible()
+    mono = _panel(qtbot, mono=True)
+    mono.show()
+    assert not mono.space_box.isVisible() and not mono.space_note.isVisible()
+    assert not any(lab.text() == "COLOUR SPACE" or lab.text() == "Colour space"
+                   for lab in mono.findChildren(QLabel) if lab.isVisible())
+    assert mono.space_box.currentText() == "sRGB", "and export still tags sRGB"

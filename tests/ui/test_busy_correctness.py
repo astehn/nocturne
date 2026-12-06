@@ -404,7 +404,6 @@ def _send_then_export(qtbot, win, monkeypatch, tmp_path, h, ok):
                         lambda *a, **k: (ok, "Sent." if ok else "Could not reach it."))
     win._go_to_id("export", user_initiated=False); qtbot.wait(20)
     p = win._panel
-    p.wall_consent.setChecked(True)
     assert p.wall_btn.isEnabled(), "fixture: Send is not available"
     p.wall_btn.click(); qtbot.wait(20)
     out = str(tmp_path / "out.tiff")
@@ -429,13 +428,12 @@ def test_a_gallery_send_landing_during_export_stays_gated(
     qtbot.waitUntil(lambda: "Sending" not in p.wall_note.text(), timeout=4000)
     qtbot.wait(20)
     assert win._busy
-    assert not p.wall_btn.isEnabled() and not p.wall_consent.isEnabled(), \
+    assert not p.wall_btn.isEnabled(), \
         "the send's answer switched a control on mid-Export"
     h.release(); _idle(qtbot, win)
     assert win._panel is p
     # Spent after a success; back for a retry after a failure.
     assert p.wall_btn.isEnabled() is (not ok)
-    assert p.wall_consent.isEnabled() is (not ok)
 
 
 @pytest.mark.parametrize("ok", [True, False])
@@ -450,7 +448,6 @@ def test_export_landing_before_the_gallery_send_keeps_send_dead_in_flight(
     qtbot.waitUntil(lambda: "Sending" not in p.wall_note.text(), timeout=4000)
     qtbot.wait(20)
     assert p.wall_btn.isEnabled() is (not ok)
-    assert p.wall_consent.isEnabled() is (not ok)
 
 
 @pytest.mark.parametrize("sid", ["green_fringe", "star_reduction"])

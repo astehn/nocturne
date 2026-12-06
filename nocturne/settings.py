@@ -115,6 +115,22 @@ class Settings:
     # The Share video's end-card wordmark. "" is a real choice (no wordmark),
     # so it is loaded with .get, never `or`, which would turn it back into the default.
     share_wordmark: str = "NOCTURNE"
+    # Export/Share signature: a transparent PNG blended onto the picture. The
+    # path points at Nocturne's own copy of the file. Ranges are enforced on
+    # load (core.signature.SIZE_RANGE / OPACITY_RANGE), not by the dataclass.
+    signature_path: str = ""
+    signature_place: str = "br"
+    signature_size: float = 0.12
+    signature_opacity: float = 0.85
+    signature_details: bool = False
+
+
+def _clamp_float(value, default: float, lo: float, hi: float) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    return min(hi, max(lo, v)) if v == v else default
 
 
 def load_settings(path: str) -> Settings:
@@ -177,6 +193,12 @@ def load_settings(path: str) -> Settings:
         preset_view=data.get("preset_view", ""),
         preset_sort=data.get("preset_sort", "created"),
         share_wordmark=data.get("share_wordmark", "NOCTURNE"),
+        signature_path=str(data.get("signature_path", "") or ""),
+        signature_place=(data.get("signature_place") if data.get("signature_place")
+                         in ("tl", "tr", "bl", "bc", "br") else "br"),
+        signature_size=_clamp_float(data.get("signature_size"), 0.12, 0.04, 0.30),
+        signature_opacity=_clamp_float(data.get("signature_opacity"), 0.85, 0.20, 1.0),
+        signature_details=bool(data.get("signature_details", False)),
     )
 
 

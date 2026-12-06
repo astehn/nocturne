@@ -1024,3 +1024,51 @@ def test_zooming_resizes_the_divider(qtbot):
     # and the grab area is still 14 screen px, not 14/4
     y = v._divider._height * 0.2
     assert v._divider.shape().contains(QPointF((_DIVIDER_GRAB_PX / 2 - 1) / v.zoom(), y))
+
+
+# --- signature overlay (Export step only, opt-in) -----------------------------
+
+def _layer(x=3, y=2, w=6, h=4, a=0.5):
+    from nocturne.core.signature import SignatureLayer
+    rgba = np.zeros((h, w, 4), np.float32)
+    rgba[..., :3] = 1.0
+    rgba[..., 3] = a
+    return SignatureLayer(x, y, rgba)
+
+
+def test_overlay_opt_in_nothing_drawn_unless_asked(qtbot):
+    """The widget sits in six surfaces: every ordinary operation must leave the
+    scene exactly as it was, one item (the picture)."""
+    view = ImageView()
+    qtbot.addWidget(view)
+    view.set_image(_qimage())
+    before = list(view.scene().items())
+    view.set_image(_qimage(30, 12))
+    view.fit(); view.actual_size(); view.zoom_in(); view.zoom_out()
+    view.set_annotations(None)
+    view.set_compare(None)
+    assert view._signature_item is None
+    assert list(view.scene().items()) == before == [view._item]
+
+
+def test_overlay_sits_in_image_coordinates_above_image_below_annotations(qtbot):
+    from PySide6.QtWidgets import QGraphicsItemGroup
+    view = ImageView()
+    qtbot.addWidget(view)
+    view.set_image(_qimage())
+    view.set_signature_overlay(_layer())
+    it = view._signature_item
+    assert (it.pos().x(), it.pos().y()) == (3, 2)
+    assert (it.pixmap().width(), it.pixmap().height()) == (6, 4)
+    assert it.zValue() > view._item.zValue()
+    view.set_annotations(QGraphicsItemGroup())
+    assert it.zValue() < view._annotations.zValue()
+    view.set_signature_overlay(None)
+    assert view._signature_item is None
+    assert it.scene() is None
+    view.set_signature_overlay(_layer(x=1))
+    view.set_signature_overlay(_layer(x=5))
+    from PySide6.QtWidgets import QGraphicsPixmapItem
+    extra = [i for i in view.scene().items()
+             if isinstance(i, QGraphicsPixmapItem) and i is not view._item]
+    assert extra == [view._signature_item], "replacing never stacks a second overlay"

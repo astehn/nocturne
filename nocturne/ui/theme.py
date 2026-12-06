@@ -313,6 +313,14 @@ QPushButton#pickPanel:focus {{ border-color: {ACCENT_HI}; }}
    calibration (measured 0.0004 of a level), so the panel that would discard it
    says so. Amber, not red — it is a real cost, not a mistake. */
 QLabel#pickCaveat {{ color: {WARNING}; font-size: 11px; }}
+/* Export's options card: what the chosen format supports, grouped. */
+/* Transparent like every other card surface: the step frame is already BG_2,
+   and an opaque fill here put a different colour behind its labels than the
+   card test (and the eye) expects. Plain containers inside a step card -- a
+   switch row, the signature block -- let it through too. */
+QFrame#optionsCard {{ background: transparent; border: 1px solid {RULE}; border-radius: 8px; }}
+QWidget#stepCard QWidget#panelHost, QWidget#stepCard QWidget#switchRow,
+QWidget#stepCard QFrame#signatureBlock {{ background: transparent; }}
 QLabel#panelSectionLabel {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
 /* What a bipolar slider's two ends do (Levels' colour black points). */
 QLabel#sliderEnd {{ color: {TEXT_FAINT}; font-size: 11px; }}

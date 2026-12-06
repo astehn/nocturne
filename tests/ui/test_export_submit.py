@@ -40,23 +40,27 @@ def _labels(w):
 
 def test_the_export_panel_offers_the_wall(qtbot):
     w = _panel(qtbot)
-    assert w.wall_consent is not None and w.wall_btn is not None
+    assert w.wall_btn is not None and w.gallery_dialog is not None
 
 
-def test_the_button_is_off_until_consent_is_ticked(qtbot):
+def test_no_consent_checkbox(qtbot):
+    """Pressing Send IS the consent; a second tick was a second decision."""
+    from PySide6.QtWidgets import QCheckBox
     w = _panel(qtbot)
-    assert w.wall_btn.isEnabled() is False
-    w.wall_consent.setChecked(True)
+    assert not hasattr(w, "wall_consent")
+    assert w.gallery_dialog.findChildren(QCheckBox) == []
+
+
+def test_send_enabled_with_handle_only(qtbot):
+    w = _panel(qtbot)
     assert w.wall_btn.isEnabled() is True
-    w.wall_consent.setChecked(False)
-    assert w.wall_btn.isEnabled() is False
+    assert w.wall_note.text() == ""
 
 
-def test_no_handle_blocks_it_and_names_SETTINGS(qtbot):
+def test_send_disabled_without_handle_shows_note(qtbot):
     """The handle is the only attribution there is, and it lives in Settings —
     so refusing without saying where is a dead end."""
     w = _panel(qtbot, handle="")
-    w.wall_consent.setChecked(True)
     assert w.wall_btn.isEnabled() is False
     assert "settings" in w.wall_note.text().lower()
 
@@ -100,7 +104,6 @@ def test_the_typed_object_reaches_the_callback(qtbot):
     sent = []
     w = _panel(qtbot, fields={"handle": "@a"}, sent=sent)
     w.wall_target.setText("M 31")
-    w.wall_consent.setChecked(True)
     w.wall_btn.click()
     assert sent and sent[0] == "M 31"
 
@@ -111,29 +114,31 @@ def test_a_blank_typed_object_is_not_sent_as_empty(qtbot):
     sent = []
     w = _panel(qtbot, fields={"handle": "@a"}, sent=sent)
     w.wall_target.setText("   ")
-    w.wall_consent.setChecked(True)
     w.wall_btn.click()
     assert sent and sent[0] == ""
 
 
-def test_a_success_spends_the_button(qtbot):
-    """Once a picture has gone it must not go again — a second copy is work for
-    Andreas and confusion for the sender."""
+def test_success_closes_window_and_updates_panel(qtbot):
+    """Once a picture has gone it must not go again — and the window has
+    nothing left to say, so it leaves."""
     w = _panel(qtbot)
-    w.wall_consent.setChecked(True)
+    w.gallery_btn.setEnabled(True)
+    w.gallery_dialog.open()
+    assert w.gallery_dialog.isVisible()
     w.wall_finished(True, "Sent. It will appear once it has been looked at.")
+    assert not w.gallery_dialog.isVisible()
+    assert w.gallery_hint.text() == "Sent to the gallery \u00b7 appears once it's been checked"
     assert w.wall_btn.isEnabled() is False
-    assert w.wall_consent.isEnabled() is False
-    assert "looked at" in w.wall_note.text()
 
 
-def test_a_FAILED_send_RE_ENABLES_the_button(qtbot):
-    """The case that matters more: a network blip must not cost someone their
-    submission. Disabled FIRST, as an in-flight send leaves it."""
+def test_failure_keeps_window_open_with_message(qtbot):
+    """A network blip must not cost someone their submission: the window stays,
+    says why, and Send is back. Disabled FIRST, as an in-flight send leaves it."""
     w = _panel(qtbot)
-    w.wall_consent.setChecked(True)
+    w.gallery_dialog.open()
     w.wall_btn.setEnabled(False)
     w.wall_finished(False, "Could not reach the gallery: timed out")
+    assert w.gallery_dialog.isVisible()
     assert w.wall_btn.isEnabled() is True
     assert "could not reach" in w.wall_note.text().lower()
 
@@ -141,9 +146,35 @@ def test_a_FAILED_send_RE_ENABLES_the_button(qtbot):
 def test_the_button_goes_dead_while_in_flight(qtbot):
     """Two presses would queue the same picture twice."""
     w = _panel(qtbot, sent=[])
-    w.wall_consent.setChecked(True)
     w.wall_btn.click()
     assert w.wall_btn.isEnabled() is False
+
+
+def test_summary_rounds_exposure_for_display():
+    from nocturne.ui.step_panels import _wall_summary
+    f = dict(FACTS, sub_s="59.89")
+    assert "163 \u00d7 60s" in _wall_summary(f, "@a")
+    assert "\u00d7 20s" in _wall_summary(FACTS, "@a")           # 20.00 -> 20
+    assert "\u00d7 2.5s" in _wall_summary(dict(FACTS, sub_s="2.50"), "@a")  # under 10 s: kept
+
+
+def test_summary_is_two_lines_without_the_old_prefix():
+    from nocturne.ui.step_panels import _wall_summary
+    text = _wall_summary(FACTS, "@andreasstehn")
+    assert text == ("NGC 7000 \u00b7 163 \u00d7 20s \u00b7 ZWO Seestar S30 Pro \u00b7 2026-08-09"
+                    "\nby @andreasstehn")
+    assert "will show" not in text
+
+
+def test_window_title_and_copy_exact(qtbot):
+    w = _panel(qtbot)
+    dlg = w.gallery_dialog
+    assert dlg.windowTitle() == "Send to the Nocturne gallery"
+    words = [l.text() for l in dlg.findChildren(QLabel)]
+    assert ("It's checked before it appears, and taken down if you ask. "
+            "Sending confirms the picture is yours and may be shown publicly.") in words
+    assert dlg.send_btn.text() == "Send"
+    assert w.gallery_btn.text() == "Send to the gallery\u2026"
 
 
 def test_the_panel_never_reaches_for_the_IMAGE(qtbot):
@@ -218,7 +249,7 @@ def test_the_help_points_at_EXPORT_not_share():
     from nocturne.ui import help_content
     export = help_content.TOPICS["export"].body.lower()
     assert "gallery" in export
-    assert "looked at" in export or "review" in export
+    assert "checked before it appears" in export, "the moderation promise, in the window's words"
     assert "settings" in export, "the handle comes from Settings — say where"
     assert "location is never" in export, "the privacy promise travels with it"
     share = help_content.TOPICS["share"].body.lower()
@@ -265,7 +296,7 @@ def test_the_send_actually_completes_end_to_end(qtbot, tmp_path, monkeypatch):
     panel = win._panel
     assert hasattr(panel, "wall_finished"), "the export panel should be current"
     win._submit_to_wall("")
-    qtbot.waitUntil(lambda: "looked at" in panel.wall_note.text(), timeout=4000)
+    qtbot.waitUntil(lambda: "checked" in panel.gallery_hint.text(), timeout=4000)
     assert panel.wall_btn.isEnabled() is False, "a success must spend the button"
 
 
@@ -282,12 +313,11 @@ def test_the_USER_FACING_words_say_gallery_and_name_the_site(qtbot):
     It must also say WHERE. A button offering to publish somewhere unnamed is
     asking for consent to something the user cannot picture.
     """
-    from PySide6.QtWidgets import QCheckBox, QPushButton
+    from PySide6.QtWidgets import QPushButton
     w = _panel(qtbot)
     words = " ".join(
         [l.text() for l in w.findChildren(QLabel)]
-        + [b.text() for b in w.findChildren(QPushButton)]
-        + [c.text() for c in w.findChildren(QCheckBox)])
+        + [b.text() for b in w.findChildren(QPushButton)])
     assert "wall" not in words.lower(), f"'wall' reached the interface: {words}"
     assert "gallery" in words.lower()
     assert "nocturneastro.com" in words, "say where it is being published"
@@ -409,3 +439,15 @@ def test_no_solve_sends_no_solve(qtbot, tmp_path, monkeypatch):
     win._solve = None
     fields, jpeg = _send_and_capture(qtbot, win, monkeypatch)
     assert "sky_wcs" not in fields and jpeg
+
+
+def test_posted_fields_unchanged(qtbot, tmp_path, monkeypatch):
+    """Dropping the tick must not drop `consent` from the wire: the server
+    still records it, and pressing Send is what it now stands for. Golden
+    captured from the send path BEFORE this change (submit.py untouched)."""
+    win = _solved_win(qtbot, tmp_path, (40, 60, 3))
+    win._solve = None
+    fields, jpeg = _send_and_capture(qtbot, win, monkeypatch)
+    assert fields == {"handle": "@a", "target": "NGC 7000", "consent": "1", "ajax": "1"}
+    assert fields["consent"] == "1" and fields["handle"] == "@a"
+    assert fields["target"] == "NGC 7000" and jpeg

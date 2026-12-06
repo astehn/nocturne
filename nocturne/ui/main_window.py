@@ -658,6 +658,10 @@ class MainWindow(QMainWindow):
         # the Export step's "Saved … · Show in Finder" line. Cleared with the
         # workspace, so an old file is never announced over new work.
         self._last_export: tuple[str, str] | None = None
+        # Export's signature switch: per picture, NOT a setting. Held here (the
+        # panel is rebuilt often and takes the controls with it) and handed back
+        # to each new panel's controls.
+        self._signature_on = False
         self._hint_source = "header"  # where the solver's scale hint came from
         self._solve_freshness = None  # "solved" | "cached" | None -- drives SolvePanel's
                                        # badge alongside "not_solved"/"stale", which are
@@ -666,6 +670,7 @@ class MainWindow(QMainWindow):
                                        # cache reuse so the result card can still say how
                                        # long the underlying solve originally took
         self._cache_dir = os.path.join(os.path.dirname(settings_path), "cache")
+        self._signature_dir = os.path.join(os.path.dirname(settings_path), "signature")
         # Beside settings.json, as the cache is: tests get a sandboxed library.
         self._presets = PresetLibrary(presets_dir(settings_path))
         # The preset Crop's Apply will run after the crop. A choice, not an
@@ -5854,6 +5859,8 @@ class MainWindow(QMainWindow):
         self._chosen_preset = None
         self._recover_prep = self._lc_prep = None
         self._last_export = None
+        self._signature_on = False     # he signs some pictures, not all
+        self.image_view.set_signature_overlay(None)
         # A gallery send and an export record belong to the picture they were made from.
         self._gallery_send = None
         self._exported_key = None
@@ -7941,8 +7948,16 @@ class MainWindow(QMainWindow):
                           is_async=lambda: self._async_enabled,
                           before_provider=lambda box, token, p=self.project, at=position:
                               before_rgb8(p, at, box, token),
-                          video_ready=video_ready)
+                          video_ready=video_ready,
+                          signature_dir=self._signature_dir)
         dlg.exec()
+        # Share's controls wrote the same settings: bring Export's panel and
+        # canvas in line, or Export… would write what neither shows.
+        ctl = getattr(getattr(self, "_panel", None), "signature_controls", None)
+        if ctl is not None and shiboken6.isValid(ctl):
+            ctl.reload()
+            self._signature_on = ctl.is_on()
+            self._sync_signature_overlay()
         if isinstance(dlg, QObject):    # a test's stand-in is not one
             dlg.deleteLater()           # parented, it outlived exec() with two full frames
 
@@ -8306,6 +8321,8 @@ class MainWindow(QMainWindow):
             return
         sig = self._solve_sig()
         solved = self._solve is not None and self._solve[0] == sig
+        # TIFF and PNG only; FITS and Layers are never signed. None when off.
+        layer = self._signature_layer_for_export(img) if fmt not in ("FITS",) else None
         if fmt == "PNG":
             if not path.lower().endswith(".png"):
                 path += ".png"
@@ -8334,11 +8351,103 @@ class MainWindow(QMainWindow):
                 out, icc = self._prepare_for_export(i, space)
                 save_tiff(out, path, icc=icc, linked=self._view_linked)
             name = os.path.basename(path)
+        if layer is not None:
+            # The layer was rendered above, on this thread; the worker only
+            # blends. Signature OFF never reaches here: its lambdas run as they
+            # always did, so its bytes cannot change.
+            from ..core.signature import sign_for_export
+            plain = save
+
+            def save(i, path):
+                plain(sign_for_export(i, layer, linked=self._view_linked), path)
+
         def _done(_):
             self.log_panel.append_entry(f"Exported {name}")
             self._export_done(name, path)
 
         self._run_busy(lambda: save(img, path), _done, "Exporting…", "Export failed")
+
+    # --- signature (Export step) ---------------------------------------------
+    def _fill_signature_slot(self, panel) -> None:
+        from .signature_controls import SignatureControls
+        ctl = SignatureControls(
+            self.settings, lambda: save_settings(self.settings, self._settings_path),
+            store_dir=self._signature_dir)
+        ctl.set_on(self._signature_on)
+        self._signature_on = ctl.is_on()      # a PNG gone missing turns it off
+        ctl.changed.connect(self._on_signature_changed)
+        panel.signature_slot.addWidget(ctl)
+        panel.signature_controls = ctl
+        panel.refresh_options()
+        # The canvas shows it only for the formats that carry it.
+        panel.format_box.currentTextChanged.connect(
+            lambda _f: self._sync_signature_overlay())
+
+    def _on_signature_changed(self) -> None:
+        ctl = getattr(self._panel, "signature_controls", None)
+        if ctl is not None:
+            was_on, self._signature_on = self._signature_on, ctl.is_on()
+            if self._signature_on and not was_on:
+                # At 1280×800 the block opens below the fold: the switch moved
+                # and nothing else visibly did (real-picture run, 2026-12-06).
+                # Deferred one turn so the block's new height is laid out first.
+                QTimer.singleShot(0, self, lambda c=ctl: shiboken6.isValid(c)
+                                  and self._side.scroll.ensureWidgetVisible(c, 0, 8))
+        self._sync_signature_overlay()
+
+    def _signature_layer(self, shape, metadata):
+        """The ONE place a layer is rendered: preview and export both call it,
+        so the canvas cannot differ from the file."""
+        ctl = getattr(getattr(self, "_panel", None), "signature_controls", None)
+        spec = ctl.spec() if ctl is not None else None
+        if spec is None:
+            return None
+        from ..core.signature import capture_details
+        from .signature_render import render_signature_layer
+        h, w = shape[:2]
+        return render_signature_layer(w, h, spec, capture_details(metadata or {}))
+
+    def _sync_signature_overlay(self) -> None:
+        """The canvas shows the signature on Export, for TIFF/PNG, while it is on."""
+        panel = getattr(self, "_panel", None)
+        ctl = getattr(panel, "signature_controls", None)
+        layer = None
+        if (ctl is not None and self.project is not None and shiboken6.isValid(ctl)
+                and self._stage < len(self._stages)
+                and self._stages[self._stage].id == "export"
+                and panel.format_box.currentText() in ("TIFF (16-bit)", "PNG")):
+            if ctl.is_on() and ctl.spec() is None:
+                ctl.set_on(True)         # a PNG gone or corrupt: switch off + the note
+                self._signature_on = ctl.is_on()
+            pos = self.project.position
+            shape = self.project.shape_at(pos)
+            layer = self._signature_layer(shape, self.project.meta_at(pos))
+            if layer is not None and len(shape) == 2:
+                from ..core.signature import mono_layer
+                layer = mono_layer(layer)    # the file is grey; so is the canvas
+        self.image_view.set_signature_overlay(layer)
+
+    def _signature_layer_for_export(self, img):
+        """The layer to blend into this export, or None (off, or not possible).
+
+        A PNG that has gone missing is NOT an export failure: the picture goes
+        out unsigned, with the note beside the switch."""
+        panel = getattr(self, "_panel", None)
+        ctl = getattr(panel, "signature_controls", None)
+        if ctl is None or not shiboken6.isValid(ctl) or not self._signature_on:
+            return None
+        if ctl.spec() is None:
+            ctl.set_on(True)                  # forgets the missing PNG, shows the note
+            self._signature_on = ctl.is_on()
+            self._sync_signature_overlay()
+            self.log_panel.append_entry("Signature PNG not found: exported without it")
+            return None
+        layer = self._signature_layer(img.data.shape, img.metadata)
+        if layer is None:
+            from .signature_controls import NOTE_UNREADABLE
+            ctl.show_note(NOTE_UNREADABLE)
+            self.log_panel.append_entry("Signature PNG unreadable: exported without it")
+        return layer
 
     def _export_done(self, name: str, path: str) -> None:
         self._last_export = (name, path)
@@ -8355,6 +8464,8 @@ class MainWindow(QMainWindow):
         import html
         from .step_panels import REVEAL_LABEL, export_description
         d = panel.desc_box
+        # The group holding the gallery button exists only for an exported picture.
+        panel.show_last_export(self._last_export is not None)
         if self._last_export is None:
             d.setText(export_description(None))
             d.setToolTip("")
@@ -8627,7 +8738,9 @@ class MainWindow(QMainWindow):
             # Shown only with a solve (2026-10-14): greyed-out it was one more
             # line on a panel Andreas found busy, and without a solve there
             # is nothing to burn.
-            new_panel.burn_annotations.setVisible(solved)
+            new_panel.set_burn_available(solved)
+        if stage.id == "export" and hasattr(new_panel, "signature_slot"):
+            self._fill_signature_slot(new_panel)
         new_panel.setMaximumWidth(RIGHT_PANE_MAX_W)   # keeps the pane, and so the
                                                      # canvas, a constant width
         self._side.set_panel(new_panel)
@@ -8671,6 +8784,7 @@ class MainWindow(QMainWindow):
         # its real one now rather than wait for a caller's _refresh (a
         # star-split setup above may also have switched it on directly).
         self._sync_step_controls()
+        self._sync_signature_overlay()   # shown on Export only; leaving clears it
 
     def _action_area_height(self) -> int:
         """The pinned action row's height: the SAME on every step, so the row
@@ -9038,6 +9152,7 @@ class MainWindow(QMainWindow):
                         "plate solve no longer lines up — its annotations have been "
                         "hidden. Re-solve to get them back.")
         self._sync_solve_panel()   # catches framing changes (crop/rotate/flip) -> "stale"
+        self._sync_signature_overlay()   # the picture's size may have changed
 
     def _done_ids(self) -> set:
         done = set()

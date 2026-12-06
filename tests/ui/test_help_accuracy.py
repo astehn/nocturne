@@ -2470,9 +2470,9 @@ def test_export_help_names_the_buttons_the_panel_has():
     assert "Format" in b and "Export…" in b
     assert "P3" in b and "Display P3" in b      # the button's short name and the space's
     # The gallery is behind a button, in a window of its own.
-    assert "Share to the gallery…" in b and "window" in b
+    assert "Send to the gallery…" in b and "window" in b
     sp = _src("nocturne/ui/step_panels.py")
-    assert 'QPushButton(load_icon("upload"), "Share to the gallery…")' in sp
+    assert 'QPushButton(load_icon("upload"), "Send to the gallery…")' in sp
     # C2's line under the button is "Your exported picture in the public
     # gallery."; the dialog it opens names the site.
     assert _GALLERY_HINT == "Your exported picture in the public gallery."
@@ -2483,12 +2483,12 @@ def test_export_help_names_the_buttons_the_panel_has():
     panel = build_panel(next(s for s in path_stages() if s.id == "export"),
                         wall_fields={"target": "M 31"}, wall_handle="@a")
     dialog_words = " ".join(l.text() for l in panel.gallery_dialog.findChildren(QLabel))
-    assert "public gallery at nocturneastro.com" in dialog_words
+    assert "nocturneastro.com" in dialog_words
     panel.deleteLater()
     # Burn annotations appears only once solved, and the help says when.
     assert "plate-solved" in b and "Burn annotations" in b
     mw = _src("nocturne/ui/main_window.py")
-    assert "burn_annotations.setVisible(solved)" in mw
+    assert "set_burn_available(solved)" in mw
     # Save as Preset… is on this step now.
     assert "Save as Preset…" in b
 
@@ -2508,9 +2508,10 @@ def test_export_help_gives_the_c2_order_and_what_the_extras_do_not_do():
     assert sp._GALLERY_HINT_WAIT in b
     assert "until this version of the picture has been exported" in b
     assert "See the gallery ↗" in b and "See the gallery ↗" in _src("nocturne/ui/step_panels.py")
-    # The heading, in the help's own case, and what the preset does not save.
-    assert "Optional — doesn't save your picture".upper() == sp._OPTIONAL_HEADING
-    assert "Optional — doesn't save your picture" in b
+    # The heading was removed 2026-12-06; the help no longer names it, and still
+    # says what the preset does not save.
+    assert not hasattr(sp, "_OPTIONAL_HEADING")
+    assert "Optional — doesn't save your picture" not in b
     assert "not the picture itself" in b
     mw = _src("nocturne/ui/main_window.py")
     assert "self._exported_key = self._gallery_key()" in mw.split("def _export_done")[1][:600]
@@ -3156,3 +3157,68 @@ def test_glossary_hoo_green_is_made_from_both_gases():
     assert not np.allclose(g, o3), "green is OIII alone — the classic HOO the glossary says we do not do"
     _, g2, _ = nb._combine(ha * 0.5, o3, "HOO", 0.6, scnr=False)
     assert not np.allclose(g, g2), "green does not depend on Ha"
+
+
+# ---- Export regroup, gallery window, Signature (2026-12-06) -----------------
+
+def test_help_names_the_gallery_button_and_window_as_they_are():
+    from nocturne.ui import step_panels as sp
+    b = _plain(_body("export"))
+    assert "Send to the gallery…" in b
+    assert sp._GALLERY_WINDOW_TITLE in b
+    assert sp._GALLERY_SENT in b
+    for tid in h.TOPICS:
+        assert "Share to the gallery" not in h.topic(tid).body
+
+
+def test_help_describes_no_tick_for_the_gallery():
+    b = _plain(_body("export"))
+    gallery = b[b.index("Sharing it to the gallery"):b.index("How to use it")]
+    assert "no tick box" in gallery
+    for word in ("tick the", "Tick the", "ticked", "checkbox", "check box"):
+        assert word not in gallery
+
+
+def test_help_does_not_promise_a_greyed_gallery_button_before_any_export():
+    b = _plain(_body("export"))
+    gallery = b[b.index("Sharing it to the gallery"):b.index("How to use it")]
+    assert "Nothing about the gallery shows until you have exported" in gallery
+    assert "Last export" in gallery
+
+
+def test_export_help_covers_the_signature_controls_that_exist():
+    from nocturne.ui.signature_controls import SignatureControls  # noqa: F401
+    src = _src("nocturne/ui/signature_controls.py")
+    b = _plain(_body("export"))
+    sig = b[b.index("Put your own mark"):]
+    for ui in ("Signature", "Place", "Size", "Opacity", "Capture details"):
+        assert f'"{ui}"' in src, f"{ui} is not a control any more"
+        assert ui in sig, f"{ui} is not in the Export help"
+    assert "transparent PNG" in sig
+    assert "FITS and Layers exports are never signed" in sig
+    assert "Batch never signs" in sig
+    assert "starts off for each picture" in sig
+
+
+def test_export_help_describes_the_options_card_per_format():
+    from nocturne.ui.step_panels import _FORMAT_TILES
+    b = _plain(_body("export"))
+    assert "options card" in b
+    for label, _sub, _icon in _FORMAT_TILES:
+        assert label in b
+    assert "Burn annotations" in b and "plate-solved" in b
+    # Each format's options sit in its own sentence, next to its name.
+    card = b[b.index("options card"):b.index("Signature", b.index("options card") + 200)]
+    parts = {p.split(":")[0].strip(): p for p in card.split(". ") if ":" in p}
+    assert "Signature" in parts["TIFF"] and "colour space" in parts["TIFF"]
+    assert "Burn annotations" in parts["PNG"] and "Signature" in parts["PNG"]
+    assert "only when no star splitter" in parts["Layers"]
+    assert "Signature" not in parts["Layers"] and "Signature" not in parts["FITS"]
+    assert "no options" in parts["FITS"]
+
+
+def test_share_help_names_the_signature_switch_and_the_plate_clearance():
+    b = _plain(_body("share"))
+    assert "Signature" in b
+    assert "same settings" in b and "starts off each time" in b
+    assert "keeps clear of the title plate" in b and "greyed out" in b

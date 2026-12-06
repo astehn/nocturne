@@ -127,9 +127,11 @@ def export_description(saved: str | None) -> str:
     The 2026-10-04 app audit (F-05): after a successful export the only trace
     was an Activity line, so a first-time user had to leave the app to find the
     file. In the pinned description box for the same reason as Stretch's colour
-    balance line: Export still scrolls at 1280x800 (by 149-173 px since the
-    2026-10-14 redesign), and a "done" line below the fold is the problem it
-    exists to solve.
+    balance line: Export still scrolls at 1280x800, and a "done" line below the
+    fold is the problem it exists to solve. Re-measured 2026-12-06 when the
+    LAST EXPORT group was added: the group's label lands at y=198 of a 208 px
+    scroll zone at 1280x800 (and the Saved line at 217), so the line stayed here
+    and only the gallery moved into the group.
 
     `saved` is the already-elided, already-escaped name to show.
     """
@@ -216,28 +218,32 @@ class _DescBox(QLabel):
 
 
 def _wall_summary(fields: dict, handle: str) -> str:
-    """One line naming what the wall will show beside the picture.
+    """What the gallery will show beside the picture: a facts line, then the credit.
 
     Built from the SAME dict that gets posted, so the panel cannot describe one
-    submission and send another — which is the fault this whole move exists to
-    correct, one step to the left.
-
-    Parts are collected and joined, so a file with almost no header renders a
-    short line rather than a row of separators.
+    submission and send another. Parts are collected and joined, so a file with
+    almost no header renders a short line rather than a row of separators.
+    The exposure is rounded for DISPLAY only (59.89 s reads as 60 s, not as a
+    measurement nobody made); the posted value is untouched.
     """
     bits = []
     if (fields.get("target") or "").strip():
         bits.append(str(fields["target"]).strip())
     if fields.get("frames") and fields.get("sub_s"):
-        sub = str(fields["sub_s"]).rstrip("0").rstrip(".")
+        sub = str(fields["sub_s"])
+        try:
+            val = float(sub)
+            sub = str(int(round(val))) if val >= 10 else sub.rstrip("0").rstrip(".")
+        except ValueError:
+            sub = sub.rstrip("0").rstrip(".")
         bits.append(f"{fields['frames']} \u00d7 {sub}s")
     if fields.get("instrument"):
         bits.append(str(fields["instrument"]))
     if fields.get("captured_on"):
         bits.append(str(fields["captured_on"]))
-    if (handle or "").strip():
-        bits.append(handle.strip())
-    return "The gallery will show: " + " \u00b7 ".join(bits) if bits else ""
+    line = " \u00b7 ".join(bits)
+    by = f"by {handle.strip()}" if (handle or "").strip() else ""
+    return "\n".join(part for part in (line, by) if part)
 
 
 # Export's format tiles, in EXPORT_FORMATS order: (label, sub-label, icon).
@@ -250,16 +256,18 @@ _FORMAT_TILES = [
 _LAYERS_FORMAT = "Starless + Stars (two TIFFs)"
 # Short labels for the colour-space buttons; the VALUES stay core.colour.SPACES.
 _SPACE_LABELS = {"Display P3": "P3", "ProPhoto RGB": "ProPhoto"}
-# C2 (Andreas, 2026-10-14, after testing B1): the extras sit under one heading
-# that says what they are NOT, so nobody shares or saves a preset, thinks the
-# picture is saved, and quits. Share waits for an export of this version.
-_OPTIONAL_HEADING = "OPTIONAL — DOESN'T SAVE YOUR PICTURE"
 _GALLERY_HINT_WAIT = "Available after you export."
 _GALLERY_HINT = "Your exported picture in the public gallery."
 _GALLERY_TIP_WAIT = ("Export the picture first: the gallery shows the picture you "
                      "exported, and this version has not been exported yet.")
 _GALLERY_TIP = "Publish your exported picture in the Nocturne gallery at nocturneastro.com"
 _GALLERY_URL = "https://nocturneastro.com/gallery.html"
+_GALLERY_WINDOW_TITLE = "Send to the Nocturne gallery"
+_GALLERY_INTRO = ("It's checked before it appears, and taken down if you ask. "
+                  "Sending confirms the picture is yours and may be shown publicly.")
+_GALLERY_SENT = "Sent to the gallery \u00b7 appears once it's been checked"
+_NO_HANDLE_NOTE = ("Set a handle in Settings first \u2014 it is the only credit "
+                   "shown beside your picture in the gallery.")
 _PRESET_HINT = "Saves the steps for similar pictures — not this picture."
 
 
@@ -280,11 +288,12 @@ def _open_url(href: str) -> None:
 class _GalleryDialog(QDialog):
     """The gallery block that sat at the foot of the Export panel, moved into a
     small window of its own (spec 2026-10-14). A container only: the panel
-    fills it and owns every rule about consent, the handle and a spent send."""
+    fills it and owns every rule about the handle and a spent send. Pressing
+    Send is the one decision; it confirms the picture is the sender's."""
 
     def __init__(self, parent) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Share to the gallery")
+        self.setWindowTitle(_GALLERY_WINDOW_TITLE)
         self.setModal(True)
         self.setMinimumWidth(420)
         # No title label: the window's own title bar says it (a window-modal
@@ -308,7 +317,7 @@ class _GalleryDialog(QDialog):
         from .busy_gate import keep_live
         self.cancel_btn = keep_live(QPushButton("Cancel"))
         self.cancel_btn.clicked.connect(self.reject)
-        self.send_btn = QPushButton("Send to the gallery")
+        self.send_btn = QPushButton("Send")
         self.send_btn.setAutoDefault(False)
         self.cancel_btn.setAutoDefault(False)
         row.addWidget(self.cancel_btn)
@@ -1433,24 +1442,66 @@ def build_panel(
             if not wide_ok and space_box.currentText() not in EIGHT_BIT_SPACES:
                 space_box.setCurrentText(EIGHT_BIT_SPACES[0])
 
-        # Shown only when the picture is plate-solved: MainWindow decides.
-        w.burn_annotations = QCheckBox("Burn annotations (PNG)")
-        w.burn_annotations.setVisible(False)
+        # Burn annotations: PNG only (Andreas, 2026-12-06), and only when the
+        # picture is plate-solved. MainWindow says whether it is solved, through
+        # `set_burn_available`; the format decides the rest.
+        from .switch import Switch, switch_row
+        w.burn_annotations = Switch()
+        w.burn_row = switch_row("Burn annotations", w.burn_annotations)
+        w._burn_available = False
 
         # Shown only when it says something: Layers chosen, no StarNet2/StarX.
         w.split_note = None
         if not split_enabled:
             w.split_note = _desc_label(
                 "Starless + stars uses Nocturne's built-in star split.")
-            w.split_note.setVisible(False)
 
-        def _format_changed(fmt: str) -> None:
-            _restrict_space(fmt)
+        # The options card: only what the chosen format supports (spec 2026-12-06
+        # Part 1). Signature's controls go in `signature_slot` (they are built
+        # elsewhere); its host shows only once something is in it.
+        w.options_card = QFrame()
+        w.options_card.setObjectName("optionsCard")
+        card = QVBoxLayout(w.options_card)
+        card.setContentsMargins(10, 8, 10, 8)
+        card.setSpacing(4)
+        space_label = section_label("Colour space")
+        card.addWidget(space_label)
+        card.addWidget(space_box)
+        card.addWidget(space_note)
+        sig_host = QWidget()
+        sig_host.setObjectName("panelHost")
+        w.signature_slot = QVBoxLayout(sig_host)
+        w.signature_slot.setContentsMargins(0, 0, 0, 0)
+        card.addWidget(sig_host)
+        card.addWidget(w.burn_row)
+        if w.split_note is not None:
+            card.addWidget(w.split_note)
+
+        def _refresh_options(fmt: str | None = None) -> None:
+            fmt = fmt or box.currentText()
+            w.options_card.setVisible(fmt != "FITS")
+            sig_host.setVisible(fmt in ("TIFF (16-bit)", "PNG")
+                                and w.signature_slot.count() > 0)
+            # Mono: no colour space to choose (spec 2026-12-06, settled).
+            space_label.setVisible(not mono)
+            space_box.setVisible(not mono)
+            space_note.setVisible(not mono)
+            w.burn_row.setVisible(fmt == "PNG" and w._burn_available)
             if w.split_note is not None:
                 w.split_note.setVisible(fmt == _LAYERS_FORMAT)
 
+        def _set_burn_available(ok: bool) -> None:
+            w._burn_available = bool(ok)
+            _refresh_options()
+
+        def _format_changed(fmt: str) -> None:
+            _restrict_space(fmt)
+            _refresh_options(fmt)
+
         box.currentTextChanged.connect(_format_changed)
         _format_changed(box.currentText())
+        w.refresh_options = _refresh_options
+        w.set_burn_available = _set_burn_available
 
         export_btn = QPushButton("Export…")
         export_btn.setObjectName("primary")
@@ -1460,12 +1511,7 @@ def build_panel(
         controls.addWidget(section_label("Format"))
         controls.addWidget(box)
         controls.addSpacing(4)
-        controls.addWidget(section_label("Colour space"))
-        controls.addWidget(space_box)
-        controls.addWidget(space_note)
-        controls.addWidget(w.burn_annotations)
-        if w.split_note is not None:
-            controls.addWidget(w.split_note)
+        controls.addWidget(w.options_card)
         w.format_box = box
         w.space_box = space_box
         w.space_note = space_note
@@ -1491,29 +1537,41 @@ def build_panel(
         # The panel RECEIVES the facts and a callback. It never touches the
         # image: composing here would be the second compose path all over again,
         # one step to the left.
-        w.wall_consent = None
         w.wall_btn = None
         w.wall_note = None
         w.wall_target = None
         w.gallery_btn = None
         w.gallery_hint = None
         w.gallery_dialog = None
+        # LAST EXPORT: hidden until this picture has been exported (MainWindow
+        # shows it). Its own divider goes with it, so a fresh picture has one
+        # divider, above Save as Preset. The "Saved …" line stays in the pinned
+        # description box: it does not fit here without scrolling at 1280x800
+        # (see export_description).
+        w.last_export_box = QWidget()
+        leb = QVBoxLayout(w.last_export_box)
+        leb.setContentsMargins(0, 0, 0, 0)
+        leb.addWidget(_rule(), 0)
+        leb.addWidget(section_label("Last export"))
+        w.last_export_box.setVisible(False)
+
+        def _show_last_export(shown: bool) -> None:
+            # Nothing to show without a gallery: the group is its button.
+            w.last_export_box.setVisible(bool(shown) and w.gallery_btn is not None)
+
+        w.show_last_export = _show_last_export
+        controls.addWidget(w.last_export_box)
         controls.addWidget(_rule(), 0)
-        w.optional_heading = section_label(_OPTIONAL_HEADING)
-        controls.addWidget(w.optional_heading)
         if wall_fields is not None:
-            w.gallery_btn = QPushButton(load_icon("upload"), "Share to the gallery…")
+            w.gallery_btn = QPushButton(load_icon("upload"), "Send to the gallery…")
             w.gallery_hint = _desc_label(_GALLERY_HINT_WAIT)
-            controls.addWidget(w.gallery_btn)
-            controls.addWidget(w.gallery_hint)
+            leb.addWidget(w.gallery_btn)
+            leb.addWidget(w.gallery_hint)
 
             dlg = _GalleryDialog(w)
             w.gallery_dialog = dlg
             body_lay = dlg.body
-            body_lay.addWidget(_desc_label(
-                "Publish this picture in the public gallery at "
-                "nocturneastro.com. It is looked at before it appears, and can "
-                "be taken down later by asking."))
+            body_lay.addWidget(_desc_label(_GALLERY_INTRO))
             body_lay.addWidget(dlg.gallery_link)
 
             # WHAT IT WILL SAY ABOUT YOU, from the same dict that gets posted,
@@ -1531,13 +1589,11 @@ def build_panel(
                 w.wall_target.setPlaceholderText("M 31 — this file does not name one")
                 body_lay.addWidget(w.wall_target)
 
-            w.wall_consent = QCheckBox("Publish this in the Nocturne gallery")
             w.wall_btn = dlg.send_btn
             w.wall_btn.setEnabled(False)
             w.wall_note = QLabel("")
             w.wall_note.setWordWrap(True)
             w.wall_note.setObjectName("stepDesc")
-            body_lay.addWidget(w.wall_consent)
             body_lay.addWidget(w.wall_note)
 
             def _wall_state() -> None:
@@ -1546,7 +1602,6 @@ def build_panel(
                 # job holds the panel cannot switch Send or the box back on.
                 if getattr(w, "_wall_sent", False):
                     w.wall_btn.setEnabled(False)     # spent; the same picture goes once
-                    w.wall_consent.setEnabled(False)
                     return
                 if getattr(w, "_wall_sending", False):
                     # Dead for the whole flight: two presses would queue the
@@ -1555,15 +1610,10 @@ def build_panel(
                     return
                 if not (wall_handle or "").strip():
                     w.wall_btn.setEnabled(False)
-                    w.wall_note.setText(
-                        "Set a handle in Settings first — it is the only credit "
-                        "shown beside your picture in the gallery.")
+                    w.wall_note.setText(_NO_HANDLE_NOTE)
                     return
-                w.wall_btn.setEnabled(w.wall_consent.isChecked())
-
-            def _wall_toggled() -> None:
-                _wall_state()
-                if (wall_handle or "").strip():
+                w.wall_btn.setEnabled(True)
+                if w.wall_note.text() == _NO_HANDLE_NOTE:
                     w.wall_note.setText("")
 
             def _wall_click() -> None:
@@ -1578,18 +1628,24 @@ def build_panel(
 
             def _wall_finished(ok: bool, message: str) -> None:
                 w._wall_sending = False
-                w.wall_note.setText(message)
-                # Also under the panel's button: the dialog may have been
-                # closed while the send was in flight.
-                w.gallery_hint.setText(message)
                 w._wall_msg_shown = True
                 if ok:
                     w._wall_sent = True
+                    # One decision, then out of the way: the panel's line says
+                    # what happened, so the window has nothing left to add.
+                    w.wall_note.setText("")
+                    w.gallery_hint.setText(_GALLERY_SENT)
+                    w.gallery_btn.setEnabled(False)   # spent, without waiting for a sync
+                    dlg.accept()
+                else:
+                    w.wall_note.setText(message)
+                    # Also under the panel's button: the dialog may have been
+                    # closed while the send was in flight.
+                    w.gallery_hint.setText(message)
                 # On failure Send comes back (a network blip must not cost
                 # someone their submission) — through the derivation.
                 _wall_state()
 
-            w.wall_consent.toggled.connect(_wall_toggled)
             w.wall_btn.clicked.connect(_wall_click)
             w.gallery_btn.clicked.connect(dlg.open)
             def _gallery_sync(ready: bool) -> None:
@@ -1597,7 +1653,10 @@ def build_panel(
                 knows). Enablement only: a busy sweep re-closes it, as for
                 every control _sync_step_controls touches. A send's own
                 message, once there is one, outranks the standing line."""
-                w.gallery_btn.setEnabled(bool(ready))
+                # Spent after a send, until the picture changes (a rebuilt panel
+                # for a new version starts without _wall_sent).
+                open_ = bool(ready) and not getattr(w, "_wall_sent", False)
+                w.gallery_btn.setEnabled(open_)
                 w.gallery_btn.setToolTip(_GALLERY_TIP if ready else _GALLERY_TIP_WAIT)
                 if not getattr(w, "_wall_msg_shown", False):
                     w.gallery_hint.setText(_GALLERY_HINT if ready else _GALLERY_HINT_WAIT)
@@ -1611,8 +1670,8 @@ def build_panel(
                 w._wall_sending = state == "sending"
                 w._wall_sent = state == "sent"
                 msg = (wall_state or {}).get("message", "")
-                w.wall_note.setText(msg)
-                w.gallery_hint.setText(msg)
+                w.wall_note.setText("" if state == "sent" else msg)
+                w.gallery_hint.setText(_GALLERY_SENT if state == "sent" else msg)
                 w._wall_msg_shown = True
             _gallery_sync(gallery_ready)
             _wall_state()

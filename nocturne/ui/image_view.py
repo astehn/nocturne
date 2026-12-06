@@ -4,7 +4,7 @@ import math
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
+    QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
 )
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem, QGraphicsPixmapItem,
@@ -231,6 +231,7 @@ class ImageView(QGraphicsView):
         self._divider = None
         self._split_x = 0.0
         self._annotations = None
+        self._signature_item = None      # Export step's signature overlay (opt-in)
         self._annotations_shown = True   # the USER's choice; outlives any one overlay item
         self._zoom_pill = ZoomPill(self.zoom_out, self.fit, self.zoom_in, self)
         self._zoom_pill.raise_()
@@ -879,6 +880,30 @@ class ImageView(QGraphicsView):
         for h in self._handles.values():
             self._scene.removeItem(h)
         self._handles.clear()
+
+    # --- signature overlay (Export step only) ---
+    def set_signature_overlay(self, layer) -> None:
+        """Show the signature layer over the picture, exactly where the export
+        will put it: image coordinates, above the image, below annotations.
+        None removes it. OPT-IN like set_pixel_cursor — this widget sits in six
+        surfaces, and nothing is added unless a caller asks."""
+        if self._signature_item is not None:
+            self._scene.removeItem(self._signature_item)
+            self._signature_item = None
+        if layer is None:
+            return
+        import numpy as np
+        rgba = np.ascontiguousarray(
+            np.clip(layer.rgba * 255.0 + 0.5, 0, 255).astype(np.uint8))
+        h, w = rgba.shape[:2]
+        qi = QImage(rgba.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
+        item = QGraphicsPixmapItem(QPixmap.fromImage(qi))
+        item.setPos(layer.x, layer.y)
+        item.setZValue(4)
+        item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._scene.addItem(item)
+        self._signature_item = item
 
     # --- annotation overlay (DSO labels + compass + scale bar) ---
     def set_annotations(self, group, *, keep_visibility: bool = False) -> None:

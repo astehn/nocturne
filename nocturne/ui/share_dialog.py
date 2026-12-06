@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..core.crop import PICTURE, shape_ratio
 from ..core.plate import PlateText, plate_text
+from ..core.signature import capture_details
 from ..core.presets import PRESETS, style_from_dict, style_to_dict
 from ..core.share_video import TIMELINE, end_card, render_frames, video_size
 from ..core.tasks import CancelToken, Cancelled
@@ -89,7 +90,7 @@ class ShareDialog(QDialog):
                  annotations_on: bool = True, settings_saver=None,
                  *, is_async=None,
                  before_provider: Callable[..., np.ndarray] | None = None,
-                 video_ready: bool = True) -> None:
+                 video_ready: bool = True, signature_dir: str | None = None) -> None:
         """`annotated_rgb8` is the same frame with the plate-solve overlay burned
         in, supplied only when a valid solution exists. Sharing an annotated
         image was previously impossible — Share received raw pixels, so the one
@@ -214,6 +215,17 @@ class ShareDialog(QDialog):
             self._format_box.addItem(label, ext)
         self._format_box.currentIndexChanged.connect(self._set_format)
         self._format_box.setToolTip("PNG is lossless — better for labels and the title plate")
+
+        # Share's own switch, off every time the dialog opens (he signs some
+        # pictures, not all); the PNG, place, size and opacity are the same
+        # settings Export uses.
+        from .signature_controls import SignatureControls
+        saver = settings_saver
+        self._signature = SignatureControls(
+            settings, (lambda: saver(settings)) if saver else (lambda: None),
+            store_dir=signature_dir)
+        self._signature.set_on(False)
+        self._signature.changed.connect(self._refresh_preview)
 
         self._caption_check = QCheckBox("Title plate")
         self._caption_check.setChecked(True)
@@ -486,6 +498,8 @@ class ShareDialog(QDialog):
         side.addWidget(_rule())
         side.addWidget(self._caption_check)
         side.addWidget(self._caption_wrap)
+        side.addWidget(_rule())
+        side.addWidget(self._signature)
         # Outside the plate's wrap: the end card draws the wordmark whether or
         # not the title plate is on, so the field must stay editable when it
         # is off. Hidden without a video to feed — a dead field reads as broken.
@@ -797,8 +811,10 @@ class ShareDialog(QDialog):
 
     def _snapshot(self, *, for_preview: bool = False) -> tuple:
         """Everything `_compose` reads, read now, on the UI thread."""
+        spec = self._signature.spec()
+        sig = (spec, capture_details(self._metadata)) if spec is not None else None
         return (self._source(), self._current_crop(), self._plate(),
-                self._preview_edge() if for_preview else self._size, self._style())
+                self._preview_edge() if for_preview else self._size, self._style(), sig)
 
     @staticmethod
     def _compose(snap) -> QImage:
@@ -806,8 +822,9 @@ class ShareDialog(QDialog):
         on whichever thread. `snap` is everything it reads, taken on the UI
         thread, so a control moved while it runs changes nothing about the
         image it makes. Static: a pool job must not hold the dialog."""
-        source, crop, plate, edge, style = snap
-        return compose_share(source, crop, plate, longest_edge=edge, style=style)
+        source, crop, plate, edge, style, sig = snap
+        return compose_share(source, crop, plate, longest_edge=edge, style=style,
+                             signature=sig)
 
     @staticmethod
     def _compose_and_save(snap, path: str, save) -> tuple[int, int]:
@@ -853,7 +870,39 @@ class ShareDialog(QDialog):
                    if getattr(self, "_wrapped", False) else "")
         self.status.setText(" · ".join(x for x in (message, warning) if x))
 
+    def _sync_signature_place(self) -> None:
+        """Keep the signature clear of the title plate by FOOTPRINT: every place
+        whose box would touch the plate's real rectangle (a band is the full
+        width, a long credit reaches across) is taken out of play. Measured at
+        the FILE's size, so preview and file agree on the place."""
+        from ..core.signature import (MARGIN_FRAC, PLACES, SignatureSpec,
+                                      signature_box, spec_from_settings)
+        from ..signature_store import load_signature
+        from .plate_render import plate_footprint
+        from .signature_render import DETAILS_HEIGHT_FRAC
+        taken: list[str] = []
+        s = self._settings
+        png = load_signature(s.signature_path) if s.signature_path else None
+        if png is not None:
+            w, h = self._export_pixel_size()
+            foot = plate_footprint(self._plate(), self._style(), w, h)
+            if foot is not None:
+                gap = round(MARGIN_FRAC * min(w, h))
+                fx0, fy0, fx1, fy1 = foot
+                spec = spec_from_settings(s)
+                has_text = bool(spec.details and capture_details(self._metadata))
+                for place in PLACES:
+                    x, y, bw, bh = signature_box(
+                        w, h, SignatureSpec(spec.path, place, spec.size, spec.opacity,
+                                            spec.details and has_text),
+                        png.size[0] / max(png.size[1], 1), DETAILS_HEIGHT_FRAC)
+                    if (x < fx1 + gap and x + bw > fx0 - gap
+                            and y < fy1 + gap and y + bh > fy0 - gap):
+                        taken.append(place)
+        self._signature.disable_places(taken)
+
     def _refresh_preview(self) -> None:
+        self._sync_signature_place()
         if not self._is_async():
             self._preview_image = self._compose_current(for_preview=True)
             self._paint_preview()

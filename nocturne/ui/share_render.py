@@ -66,7 +66,8 @@ def compose_share(rgb8: np.ndarray, crop, caption,
                   colour: str = DEFAULT_CAPTION_COLOUR,
                   placement: str = DEFAULT_PLACEMENT,
                   align: str = DEFAULT_ALIGNMENT,
-                  band_opacity: float = DEFAULT_BAND_OPACITY) -> QImage:
+                  band_opacity: float = DEFAULT_BAND_OPACITY,
+                  signature=None) -> QImage:
     """`longest_edge=None` keeps the cropped resolution. Downscale only — a share
     is never upscaled, which would add pixels without adding detail.
 
@@ -75,6 +76,10 @@ def compose_share(rgb8: np.ndarray, crop, caption,
     Both go through this one function because it is what the preview and the
     export both call — the WYSIWYG guarantee is structural, and a second compose
     path is how it would stop being one.
+
+    `signature` is `(SignatureSpec, details_text)` or None. It is rendered here,
+    at the OUTPUT size and before the plate, so it is the same fraction of the
+    picture in the preview and the file, and the plate is drawn over it.
 
     Styling is applied AFTER the downscale, so the plate and text are sized
     against the pixels actually being written. Doing it before would make them
@@ -94,6 +99,16 @@ def compose_share(rgb8: np.ndarray, crop, caption,
         image = image.scaled(
             out_w, out_h, Qt.AspectRatioMode.IgnoreAspectRatio,
             Qt.TransformationMode.SmoothTransformation)
+    plate = not isinstance(caption, str) and bool(
+        caption.designation or caption.common or caption.credit)
+    plate_style = (style or preset_by_name("Scrim")) if plate else None
+    # A scrim's gradient goes UNDER the signature (the mark stays at full
+    # strength on it), the text over it; a solid band goes over the mark.
+    scrim = plate and str(getattr(plate_style, "treatment", "scrim")) == "scrim"
+    if scrim and signature is not None:
+        image = draw_plate(image, caption, plate_style, phase="background")
+    if signature is not None:
+        image = _sign(image, *signature)
     if isinstance(caption, str):
         if caption:
             image = _burn_caption(image, caption, size_frac=size_frac, colour=colour,
@@ -102,7 +117,24 @@ def compose_share(rgb8: np.ndarray, crop, caption,
         return image
     if not (caption.designation or caption.common or caption.credit):
         return image                     # an empty plate is no plate, not a bar
-    return draw_plate(image, caption, style or preset_by_name("Scrim"))
+    return draw_plate(image, caption, plate_style,
+                      phase="text" if scrim and signature is not None else "all")
+
+
+def _sign(image: QImage, spec, details_text: str) -> QImage:
+    """The signature blended onto `image`; unchanged when it cannot be drawn
+    (a PNG that has gone missing is an unsigned share, not a failed one)."""
+    from ..core.signature import blend_box
+    from .signature_render import render_signature_layer
+    layer = render_signature_layer(image.width(), image.height(), spec, details_text)
+    if layer is None:
+        return image
+    rgb = image.convertToFormat(QImage.Format.Format_RGB888)
+    w, h = rgb.width(), rgb.height()
+    buf = np.frombuffer(rgb.constBits(), np.uint8).reshape(h, rgb.bytesPerLine())
+    data = buf[:, :3 * w].reshape(h, w, 3).astype(np.float32) / 255.0
+    out = blend_box(data, layer.x, layer.y, layer.rgba)
+    return qimage_from_rgb8(np.clip(np.rint(out * 255.0), 0, 255).astype(np.uint8))
 
 
 def _burn_caption(image: QImage, caption: str, *,

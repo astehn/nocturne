@@ -325,6 +325,23 @@ def _draw_items(p: QPainter, lay: dict, left: float, top: float,
             p.drawText(QPointF(x, top + it["y"] + it["ascent"]), it["text"])
 
 
+def _scrim_span(w: int, h: int, block_h: float, anchor: str,
+                block_top: float | None) -> tuple[float, float]:
+    """(y0, y1) the scrim gradient is painted over, full width. Shared by the
+    painter and `plate_footprint`: the gradient darkens everything in it."""
+    span = min(1.0, max(_SCRIM_MIN, _SCRIM_SPAN * block_h / max(1, h)))
+    vertical = str(anchor or "bottom-centre").partition("-")[0]
+    if vertical == "middle":
+        # Centred on the block, not on the frame: an anchor's margin can shift
+        # the block off centre and the gradient has to follow it.
+        mid = (block_top + block_h / 2.0) if block_top is not None else h / 2.0
+        half = max(block_h * 0.5 + h * span * 0.5, block_h)
+        return max(0.0, mid - half), min(float(h), mid + half)
+    if vertical == "top":
+        return 0.0, h * span
+    return h * (1.0 - span), float(h)
+
+
 def _scrim(p: QPainter, w: int, h: int, block_h: float, anchor: str,
            block_top: float | None = None) -> None:
     """Darken the sky under the text, wherever the text happens to be.
@@ -339,15 +356,10 @@ def _scrim(p: QPainter, w: int, h: int, block_h: float, anchor: str,
     A middle block gets a symmetric fade centred on it, which is the only shape
     that reads as sky rather than as a bar with two edges.
     """
-    span = min(1.0, max(_SCRIM_MIN, _SCRIM_SPAN * block_h / max(1, h)))
     vertical = str(anchor or "bottom-centre").partition("-")[0]
+    y0, y1 = _scrim_span(w, h, block_h, anchor, block_top)
 
     if vertical == "middle":
-        # Centred on the block, not on the frame: an anchor's margin can shift
-        # the block off centre and the gradient has to follow it.
-        mid = (block_top + block_h / 2.0) if block_top is not None else h / 2.0
-        half = max(block_h * 0.5 + h * span * 0.5, block_h)
-        y0, y1 = max(0.0, mid - half), min(float(h), mid + half)
         # Both ramps meet at full alpha in the centre, which lands far darker
         # than a top/bottom scrim does under its own text (140 levels against
         # 83 on the same frame) and reads as a bar rather than as sky. Scaled to
@@ -362,8 +374,6 @@ def _scrim(p: QPainter, w: int, h: int, block_h: float, anchor: str,
         return
 
     from_top = vertical == "top"
-    y0 = 0.0 if from_top else h * (1.0 - span)
-    y1 = h * span if from_top else float(h)
     grad = QLinearGradient(0.0, y1 if from_top else y0, 0.0, y0 if from_top else y1)
     for stop, weight in _SCRIM_STOPS:
         grad.setColorAt(stop, QColor(0, 0, 0, round(255 * _SCRIM_ALPHA * weight)))
@@ -386,8 +396,51 @@ def _shadow(p: QPainter, w: int, h: int, lay: dict, left: float, top: float,
         p.drawImage(0, 0, soft)
 
 
-def draw_plate(image: QImage, text, style) -> QImage:
+def _band_span(lay: dict, style, h: int, top: float) -> tuple[float, float]:
+    """(y0, height) of the Solid band. The one place it is worked out, for the
+    painter and for `plate_footprint`."""
+    block_h = lay["block_h"]
+    band_h = float(max(lay["px_max"] * 2, round(h * BAND_FRAC),
+                       round(block_h + h * _PAD)))
+    vertical = str(style.anchor or "bottom-centre").partition("-")[0]
+    if vertical == "top":
+        y0 = 0.0
+    elif vertical == "bottom":
+        y0 = h - band_h
+    else:
+        y0 = top + block_h / 2.0 - band_h / 2.0
+    return y0, band_h
+
+
+def plate_footprint(text, style, w: int, h: int) -> tuple[float, float, float, float] | None:
+    """(x0, y0, x1, y1) the plate covers ON the picture at this size, without
+    painting: the full-width strip for a Solid band, otherwise the text block
+    padded by the breathing room. None when nothing is drawn, or for
+    Matte, which extends the canvas instead of covering the picture."""
+    load_bundled_fonts()
+    if not (text.designation or text.common or text.credit):
+        return None
+    treatment = str(getattr(style, "treatment", "scrim") or "scrim")
+    if treatment == "matte":
+        return None
+    lay = _measure(text, style, int(w), int(h))
+    left, top = _place(style.anchor, lay["block_w"], lay["block_h"], lay["margin"],
+                       w, 0.0, float(h))
+    if treatment == "band":
+        y0, band_h = _band_span(lay, style, h, top)
+        return (0.0, y0, float(w), y0 + band_h)
+    # Scrim: the padded text block only. Its gradient is drawn BEFORE the
+    # signature (compose_share's phases), so it is not a collision.
+    pad = h * _PAD
+    return (left - pad, top - pad, left + lay["block_w"] + pad, top + lay["block_h"] + pad)
+
+
+def draw_plate(image: QImage, text, style, *, phase: str = "all") -> QImage:
     """Paint the plate onto a COPY of `image` and return it.
+
+    `phase` splits the Scrim in two so a signature can sit between them: the
+    gradient ("background"), then the text ("text"). "all" is both, and the
+    only phase the other treatments use (a solid band must hide the mark).
 
     `style` is duck-typed rather than imported: the renderer and core/presets.py
     were built in either order, and core must not learn about Qt to be painted.
@@ -423,22 +476,18 @@ def draw_plate(image: QImage, text, style) -> QImage:
 
     band_top = top - pad
     if treatment == "scrim":
-        _scrim(p, w, h, block_h, style.anchor, top)
+        if phase != "text":
+            _scrim(p, w, h, block_h, style.anchor, top)
+        if phase == "background":
+            p.end()
+            return out
     elif treatment == "band":
         # Measured share_render's way and then the block centred in it, because
         # the promise Data makes is that the band does not MOVE. Growing only
         # when the block is taller than the legacy strip keeps a one-line
         # caption pixel-aligned with what the old renderer drew, while a
         # three-slot plate still gets a band big enough to sit in.
-        band_h = float(max(lay["px_max"] * 2, round(h * BAND_FRAC),
-                           round(block_h + pad)))
-        vertical = str(style.anchor or "bottom-centre").partition("-")[0]
-        if vertical == "top":
-            y0 = 0.0
-        elif vertical == "bottom":
-            y0 = h - band_h
-        else:
-            y0 = top + block_h / 2.0 - band_h / 2.0
+        y0, band_h = _band_span(lay, style, h, top)
         top = y0 + (band_h - block_h) / 2.0      # AlignVCenter, as _burn_caption was
         band_top = y0
         p.fillRect(0, round(y0), w, max(1, round(band_h)),
