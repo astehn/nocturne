@@ -325,6 +325,23 @@ def _draw_items(p: QPainter, lay: dict, left: float, top: float,
             p.drawText(QPointF(x, top + it["y"] + it["ascent"]), it["text"])
 
 
+def _scrim_span(w: int, h: int, block_h: float, anchor: str,
+                block_top: float | None) -> tuple[float, float]:
+    """(y0, y1) the scrim gradient is painted over, full width. Shared by the
+    painter and `plate_footprint`: the gradient darkens everything in it."""
+    span = min(1.0, max(_SCRIM_MIN, _SCRIM_SPAN * block_h / max(1, h)))
+    vertical = str(anchor or "bottom-centre").partition("-")[0]
+    if vertical == "middle":
+        # Centred on the block, not on the frame: an anchor's margin can shift
+        # the block off centre and the gradient has to follow it.
+        mid = (block_top + block_h / 2.0) if block_top is not None else h / 2.0
+        half = max(block_h * 0.5 + h * span * 0.5, block_h)
+        return max(0.0, mid - half), min(float(h), mid + half)
+    if vertical == "top":
+        return 0.0, h * span
+    return h * (1.0 - span), float(h)
+
+
 def _scrim(p: QPainter, w: int, h: int, block_h: float, anchor: str,
            block_top: float | None = None) -> None:
     """Darken the sky under the text, wherever the text happens to be.
@@ -339,15 +356,10 @@ def _scrim(p: QPainter, w: int, h: int, block_h: float, anchor: str,
     A middle block gets a symmetric fade centred on it, which is the only shape
     that reads as sky rather than as a bar with two edges.
     """
-    span = min(1.0, max(_SCRIM_MIN, _SCRIM_SPAN * block_h / max(1, h)))
     vertical = str(anchor or "bottom-centre").partition("-")[0]
+    y0, y1 = _scrim_span(w, h, block_h, anchor, block_top)
 
     if vertical == "middle":
-        # Centred on the block, not on the frame: an anchor's margin can shift
-        # the block off centre and the gradient has to follow it.
-        mid = (block_top + block_h / 2.0) if block_top is not None else h / 2.0
-        half = max(block_h * 0.5 + h * span * 0.5, block_h)
-        y0, y1 = max(0.0, mid - half), min(float(h), mid + half)
         # Both ramps meet at full alpha in the centre, which lands far darker
         # than a top/bottom scrim does under its own text (140 levels against
         # 83 on the same frame) and reads as a bar rather than as sky. Scaled to
@@ -362,8 +374,6 @@ def _scrim(p: QPainter, w: int, h: int, block_h: float, anchor: str,
         return
 
     from_top = vertical == "top"
-    y0 = 0.0 if from_top else h * (1.0 - span)
-    y1 = h * span if from_top else float(h)
     grad = QLinearGradient(0.0, y1 if from_top else y0, 0.0, y0 if from_top else y1)
     for stop, weight in _SCRIM_STOPS:
         grad.setColorAt(stop, QColor(0, 0, 0, round(255 * _SCRIM_ALPHA * weight)))
@@ -419,6 +429,9 @@ def plate_footprint(text, style, w: int, h: int) -> tuple[float, float, float, f
     if treatment == "band":
         y0, band_h = _band_span(lay, style, h, top)
         return (0.0, y0, float(w), y0 + band_h)
+    if treatment == "scrim":
+        y0, y1 = _scrim_span(w, h, lay["block_h"], style.anchor, top)
+        return (0.0, y0, float(w), y1)
     pad = h * _PAD
     return (left - pad, top - pad, left + lay["block_w"] + pad, top + lay["block_h"] + pad)
 

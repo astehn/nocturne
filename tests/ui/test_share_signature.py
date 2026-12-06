@@ -159,11 +159,6 @@ def test_plate_and_signature_rects_disjoint(qtbot, tmp_path, treatment, credit):
         d._set_caption(True)
         d._signature.set_on(True)
         changed = (with_plate != bare).any(axis=2)
-        if treatment == "scrim":                 # a soft gradient: only the block itself is a promise
-            lay = last_layout()
-            changed = np.zeros_like(changed)
-            changed[int(lay["block_top"]):int(lay["block_top"] + lay["block_height"]),
-                    int(lay["block_left"]):int(lay["block_left"] + lay["block_width"])] = True
         sig_hit = changed[sy:sy + sh, sx:sx + sw].any()
         assert not sig_hit, (treatment, anchor, spec.place, len(credit))
         foot = plate_footprint(d._plate(), d._style(), img.width(), img.height())
