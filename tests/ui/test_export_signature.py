@@ -393,3 +393,113 @@ def test_signature_kept_across_a_new_history_version(qtbot, tmp_path, monkeypatc
     win.apply_current(0.6)                       # a new version of the same picture
     win._go_to_id("export")
     assert win._signature_on and win._panel.signature_controls.is_on()
+
+
+def test_share_edits_reach_the_export_panel_and_canvas(qtbot, tmp_path, monkeypatch):
+    """Share's controls write the same settings; after it closes the live panel
+    and the canvas must show what Export... would write."""
+    from PySide6.QtCore import QObject
+    from nocturne.ui import main_window as mw
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    _sign(win, _sig_png(tmp_path), size=0.2)
+    before = win._panel.signature_controls.spec()
+    old = win.image_view._signature_item
+    old_pos = (old.pos().x(), old.pos().y())
+
+    class _Dlg(QObject):
+        def __init__(self, *a, **k):
+            super().__init__()
+        def exec(self):                     # Share's own controls change the settings
+            win.settings.signature_size = 0.3
+            win.settings.signature_place = "bl"
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(mw, "ShareDialog", _Dlg)
+    win._open_share(np.zeros((60, 80, 3), np.uint8), {}, None, None, True)
+    ctl = win._panel.signature_controls
+    assert ctl.spec() != before and ctl.spec().size == 0.3 and ctl.spec().place == "bl"
+    assert ctl._size.value() == 30 and ctl._place.currentText() == "bl", \
+        "the controls show what Share set, not what they showed before"
+    shown = win.image_view._signature_item
+    assert shown is not None and shown is not old
+    assert (shown.pos().x(), shown.pos().y()) != old_pos, "the canvas moved with it"
+    layer = _layer(win)
+    assert (shown.pos().x(), shown.pos().y()) == (layer.x, layer.y)
+    assert shown.pixmap().width() == layer.rgba.shape[1]
+    assert shown.pixmap().height() == layer.rgba.shape[0]
+
+
+def test_leaving_export_clears_the_overlay_by_the_stage_guard(qtbot, tmp_path):
+    """The stage test alone, without the panel rebuild: the controls are put
+    back by hand after leaving, and the overlay must still not come back."""
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    _sign(win, _sig_png(tmp_path))
+    ctl = win._panel.signature_controls
+    panel = win._panel
+    assert win.image_view._signature_item is not None
+    win._go_to_id("levels")
+    win._panel = panel                       # the Export panel still "current"
+    win._sync_signature_overlay()
+    assert win.image_view._signature_item is None, "not on the Export step: no overlay"
+    assert ctl.is_on()
+
+
+def test_mono_canvas_box_is_grey_like_the_file(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage, QPainter
+    img = AstroImage(_mono(), is_linear=False, metadata={})
+    win = _window(qtbot, tmp_path, img)
+    _sign(win, _sig_png(tmp_path, rgb=(220, 90, 30), a=255), opacity=1.0)
+    win._refresh()
+    view = win.image_view
+    assert view._signature_item is not None
+    h, w = win.project.current().data.shape[:2]
+    canvas = QImage(w, h, QImage.Format.Format_RGB888)
+    canvas.fill(0)
+    p = QPainter(canvas)
+    view.scene().render(p, QRectF(0, 0, w, h), QRectF(0, 0, w, h))
+    p.end()
+    stride = canvas.bytesPerLine()
+    shown = np.frombuffer(canvas.constBits(), np.uint8, count=stride * h).reshape(h, stride)[:, :w * 3].reshape(h, w, 3)
+    box = _box(_layer(win))
+    out = np.array(Image.open(export(win, monkeypatch, tmp_path / "m.png", "PNG")))
+    if out.ndim == 3:
+        assert np.array_equal(out[..., 0][box], out[..., 1][box]), "the file box is grey"
+        out = out[..., 0]
+    sh = shown[box].astype(int)
+    assert np.abs(sh[..., 0] - sh[..., 1]).max() <= 1, "the canvas box is grey too"
+    assert np.abs(sh[..., 0] - out[box].astype(int)).max() <= 2
+
+
+def test_corrupt_png_turns_the_switch_off_on_canvas_and_export(qtbot, tmp_path, monkeypatch):
+    from nocturne.ui.signature_controls import NOTE_MISSING
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    mark = _sig_png(tmp_path)
+    _sign(win, mark)
+    open(mark, "wb").write(b"not a png")
+    got = export(win, monkeypatch, tmp_path / "c.tiff", "TIFF (16-bit)")
+    assert "Export failed" not in win._warning.text()
+    assert hashlib.sha256(open(got, "rb").read()).hexdigest() == BASELINE["stretched"]["tiff"]
+    ctl = win._panel.signature_controls
+    assert ctl._note.text() == NOTE_MISSING and not ctl.is_on()
+    assert win._signature_on is False and win.image_view._signature_item is None
+
+
+def test_corrupt_png_is_noted_on_the_preview_too(qtbot, tmp_path):
+    from nocturne.ui.signature_controls import NOTE_MISSING
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    mark = _sig_png(tmp_path)
+    _sign(win, mark)
+    open(mark, "wb").write(b"not a png")
+    win._sync_signature_overlay()
+    ctl = win._panel.signature_controls
+    assert not ctl.is_on() and ctl._note.text() == NOTE_MISSING
+    assert win._signature_on is False and win.image_view._signature_item is None
+
+
+def test_the_window_stores_its_signature_beside_its_settings(qtbot, tmp_path):
+    import os
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    assert win._signature_dir == os.path.join(str(tmp_path), "signature")
+    assert win._signature_dir.startswith(str(tmp_path))

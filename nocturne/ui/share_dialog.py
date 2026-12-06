@@ -90,7 +90,7 @@ class ShareDialog(QDialog):
                  annotations_on: bool = True, settings_saver=None,
                  *, is_async=None,
                  before_provider: Callable[..., np.ndarray] | None = None,
-                 video_ready: bool = True) -> None:
+                 video_ready: bool = True, signature_dir: str | None = None) -> None:
         """`annotated_rgb8` is the same frame with the plate-solve overlay burned
         in, supplied only when a valid solution exists. Sharing an annotated
         image was previously impossible — Share received raw pixels, so the one
@@ -222,7 +222,8 @@ class ShareDialog(QDialog):
         from .signature_controls import SignatureControls
         saver = settings_saver
         self._signature = SignatureControls(
-            settings, (lambda: saver(settings)) if saver else (lambda: None))
+            settings, (lambda: saver(settings)) if saver else (lambda: None),
+            store_dir=signature_dir)
         self._signature.set_on(False)
         self._signature.changed.connect(self._refresh_preview)
 

@@ -71,8 +71,10 @@ class SignatureControls(QWidget):
     changed = Signal()
 
     def __init__(self, settings, save_settings: Callable[[], None], parent=None,
-                 choose_file: Callable[[], str] | None = None) -> None:
+                 choose_file: Callable[[], str] | None = None,
+                 store_dir: str | None = None) -> None:
         super().__init__(parent)
+        self._store_dir = store_dir
         self._s = settings
         self._save = save_settings
         self._choose = choose_file or self._default_choose
@@ -90,6 +92,7 @@ class SignatureControls(QWidget):
         self.destroyed.connect(
             lambda *_a, pending=self._pending, save=save_settings: pending[0] and save())
 
+        self.setObjectName("panelHost")
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(6)
@@ -178,7 +181,7 @@ class SignatureControls(QWidget):
         """Restore state without the picker or a `changed`. Stays off when no
         usable PNG is stored."""
         if on and self._s.signature_path and not self._has_png():
-            self._forget_missing()
+            self._forget_missing()      # gone, or a file that will not decode
         on = bool(on) and self._has_png()
         self._switch.blockSignals(True)
         self._switch.setChecked(on)
@@ -186,6 +189,23 @@ class SignatureControls(QWidget):
         self._block.setVisible(on)
         if on:
             self._refresh_thumb()
+
+    def reload(self) -> None:
+        """Re-read the shared settings and the thumbnail, after another surface
+        (Share) changed them. Keeps this instance's on/off and disabled places."""
+        on = self.is_on()
+        self._load_from_settings()
+        if on and not self._has_png():
+            on = False
+        self._block.setVisible(on)
+        self._switch.blockSignals(True)
+        self._switch.setChecked(on)
+        self._switch.blockSignals(False)
+        eff = self._effective_place()
+        if eff is not None:
+            self._loading = True
+            self._place.setCurrentText(eff)
+            self._loading = False
 
     def spec(self) -> SignatureSpec | None:
         if not self.is_on() or not self._has_png():
@@ -245,7 +265,10 @@ class SignatureControls(QWidget):
         self._show_note(NOTE_MISSING)
 
     def _has_png(self) -> bool:
-        return bool(self._s.signature_path) and os.path.isfile(self._s.signature_path)
+        """A PNG that exists AND decodes (cached by load_signature, so cheap):
+        a corrupt file is as good as a missing one, and takes the same path."""
+        return (bool(self._s.signature_path)
+                and load_signature(self._s.signature_path) is not None)
 
     def _default_choose(self) -> str:
         return open_file(self.window(), PICKER_TITLE, "", PICKER_FILTER)
@@ -266,7 +289,7 @@ class SignatureControls(QWidget):
         if not src:
             return False
         try:
-            dest = store_signature(src)
+            dest = store_signature(src, folder=self._store_dir)
             alpha = has_alpha(src)   # the stored copy is always RGBA, so ask the original
         except Exception:   # unreadable / corrupt / huge: a note, never an exception into Qt
             self._show_note(NOTE_UNREADABLE)
@@ -290,7 +313,7 @@ class SignatureControls(QWidget):
             self._show_note("")
             self.changed.emit()
             return
-        if self._s.signature_path and not os.path.isfile(self._s.signature_path):
+        if self._s.signature_path and not self._has_png():
             self._revert_off()
             self._forget_missing()
             return

@@ -11,13 +11,16 @@ from .settings import resolve_settings_path
 MAX_PIXELS = 20_000_000   # a signature is a small mark; a 100 MP file is a mistake
 
 
-def store_signature(src_path: str, home: str | None = None) -> str:
-    """Re-encode `src_path` as PNG into ~/.nocturne/signature/signature.png,
-    atomically, and return that path. Re-encoding means PNG, TIFF and WebP are
-    all stored the same way. The home comes from `resolve_settings_path`, so the
-    sandboxed test HOME applies."""
-    config_dir = os.path.dirname(resolve_settings_path(home))
-    folder = os.path.join(config_dir, "signature")
+def store_signature(src_path: str, home: str | None = None,
+                    folder: str | None = None) -> str:
+    """Re-encode `src_path` as PNG into `folder`/signature.png, atomically, and
+    return that path. Re-encoding means PNG, TIFF and WebP are all stored the
+    same way. The app passes the folder beside the window's settings file (as
+    the cache and presets do, so a sandboxed window stays in its sandbox); with
+    none, it is ~/.nocturne/signature/."""
+    if folder is None:
+        config_dir = os.path.dirname(resolve_settings_path(home))
+        folder = os.path.join(config_dir, "signature")
     os.makedirs(folder, exist_ok=True)
     dest = os.path.join(folder, "signature.png")
     tmp = dest + ".tmp"

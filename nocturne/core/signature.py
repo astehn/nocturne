@@ -90,6 +90,19 @@ def capture_details(metadata: dict) -> str:
     return " · ".join(parts)
 
 
+def luminance(rgb: np.ndarray) -> np.ndarray:
+    """Rec. 709 luminance of (..., 3) RGB. The ONE conversion a mono picture
+    gets, shared by the export blend and the canvas overlay."""
+    return rgb[..., :3].astype(np.float32, copy=False) @ _LUMA
+
+
+def mono_layer(layer: SignatureLayer) -> SignatureLayer:
+    """The layer as a mono picture will receive it: grey, alpha kept."""
+    rgba = np.array(layer.rgba, dtype=np.float32, copy=True)
+    rgba[..., :3] = luminance(rgba)[..., None]
+    return SignatureLayer(layer.x, layer.y, rgba)
+
+
 def blend_box(data: np.ndarray, x: int, y: int, rgba: np.ndarray) -> np.ndarray:
     """Straight-alpha 'over' of `rgba` onto a copy of `data` at (x, y), touching
     only the box. Mono data takes the layer's luminance and stays 2-D. The part
@@ -104,7 +117,7 @@ def blend_box(data: np.ndarray, x: int, y: int, rgba: np.ndarray) -> np.ndarray:
     sub = rgba[y0 - y:y1 - y, x0 - x:x1 - x].astype(np.float32, copy=False)
     a = sub[..., 3]
     if out.ndim == 2:
-        src = sub[..., :3] @ _LUMA
+        src = luminance(sub)
         out[y0:y1, x0:x1] = src * a + out[y0:y1, x0:x1] * (1.0 - a)
     else:
         out[y0:y1, x0:x1] = (sub[..., :3] * a[..., None]

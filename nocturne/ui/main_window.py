@@ -670,6 +670,7 @@ class MainWindow(QMainWindow):
                                        # cache reuse so the result card can still say how
                                        # long the underlying solve originally took
         self._cache_dir = os.path.join(os.path.dirname(settings_path), "cache")
+        self._signature_dir = os.path.join(os.path.dirname(settings_path), "signature")
         # Beside settings.json, as the cache is: tests get a sandboxed library.
         self._presets = PresetLibrary(presets_dir(settings_path))
         # The preset Crop's Apply will run after the crop. A choice, not an
@@ -7947,8 +7948,16 @@ class MainWindow(QMainWindow):
                           is_async=lambda: self._async_enabled,
                           before_provider=lambda box, token, p=self.project, at=position:
                               before_rgb8(p, at, box, token),
-                          video_ready=video_ready)
+                          video_ready=video_ready,
+                          signature_dir=self._signature_dir)
         dlg.exec()
+        # Share's controls wrote the same settings: bring Export's panel and
+        # canvas in line, or Export… would write what neither shows.
+        ctl = getattr(getattr(self, "_panel", None), "signature_controls", None)
+        if ctl is not None and shiboken6.isValid(ctl):
+            ctl.reload()
+            self._signature_on = ctl.is_on()
+            self._sync_signature_overlay()
         if isinstance(dlg, QObject):    # a test's stand-in is not one
             dlg.deleteLater()           # parented, it outlived exec() with two full frames
 
@@ -8362,7 +8371,8 @@ class MainWindow(QMainWindow):
     def _fill_signature_slot(self, panel) -> None:
         from .signature_controls import SignatureControls
         ctl = SignatureControls(
-            self.settings, lambda: save_settings(self.settings, self._settings_path))
+            self.settings, lambda: save_settings(self.settings, self._settings_path),
+            store_dir=self._signature_dir)
         ctl.set_on(self._signature_on)
         self._signature_on = ctl.is_on()      # a PNG gone missing turns it off
         ctl.changed.connect(self._on_signature_changed)
@@ -8400,9 +8410,15 @@ class MainWindow(QMainWindow):
                 and self._stage < len(self._stages)
                 and self._stages[self._stage].id == "export"
                 and panel.format_box.currentText() in ("TIFF (16-bit)", "PNG")):
+            if ctl.is_on() and ctl.spec() is None:
+                ctl.set_on(True)         # a PNG gone or corrupt: switch off + the note
+                self._signature_on = ctl.is_on()
             pos = self.project.position
-            layer = self._signature_layer(self.project.shape_at(pos),
-                                          self.project.meta_at(pos))
+            shape = self.project.shape_at(pos)
+            layer = self._signature_layer(shape, self.project.meta_at(pos))
+            if layer is not None and len(shape) == 2:
+                from ..core.signature import mono_layer
+                layer = mono_layer(layer)    # the file is grey; so is the canvas
         self.image_view.set_signature_overlay(layer)
 
     def _signature_layer_for_export(self, img):

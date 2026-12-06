@@ -71,3 +71,10 @@ def test_load_signature_is_cached_on_path_mtime_size(tmp_path, monkeypatch):
     Image.new("RGBA", (12, 4), (9, 9, 9, 255)).save(p)           # changed file: re-read
     assert st.load_signature(str(p)).size == (12, 4)
     assert len(opens) == 2
+
+
+def test_store_into_a_given_folder_never_touches_home(tmp_path):
+    folder = tmp_path / "win" / "signature"
+    a = _png(tmp_path / "a.png")
+    dest = store_signature(a, folder=str(folder))
+    assert dest == str(folder / "signature.png") and os.path.isfile(dest)

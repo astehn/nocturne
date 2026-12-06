@@ -238,3 +238,55 @@ def test_pending_save_flushed_on_destroy(qtbot, tmp_path):
     c.setParent(None)
     shiboken6.delete(c)
     assert len(saves) == n + 1
+
+
+def test_reload_follows_a_sibling_that_changed_the_shared_settings(qtbot, tmp_path):
+    first, s, _saves, _picks = _make(qtbot, tmp_path)
+    first._switch.click()
+    assert first.is_on()
+    second = SignatureControls(s, lambda: None)
+    qtbot.addWidget(second)
+    second.set_on(True)
+    second._size.setValue(25)
+    second._opacity.setValue(40)
+    second._place.setCurrentText("tl")
+    assert first._size.value() != 25, "fixture: the first one still shows the old values"
+    first.reload()
+    assert (first._size.value(), first._opacity.value(), first._place.currentText()) \
+        == (25, 40, "tl")
+    assert first._size_val.text() == "25 %"
+    assert first.spec() == second.spec()
+    assert first.is_on() and not first._block.isHidden()
+
+
+def test_reload_keeps_off_and_disabled_places(qtbot, tmp_path):
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c.disable_places(["br"])
+    assert c.spec().place != "br"
+    c.reload()
+    assert c.spec().place != "br" and s.signature_place == "br"
+    c._switch.click()                      # off
+    c.reload()
+    assert not c.is_on() and c._block.isHidden()
+
+
+def test_a_corrupt_png_is_treated_as_missing(qtbot, tmp_path):
+    c, s, *_ = _make(qtbot, tmp_path)
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"not a png")
+    s.signature_path = str(bad)
+    c.set_on(True)
+    assert not c.is_on() and c._note.text() == NOTE_MISSING
+    assert s.signature_path == ""
+
+
+def test_a_store_goes_under_the_given_folder(qtbot, tmp_path):
+    folder = tmp_path / "sandbox" / "signature"
+    s = Settings()
+    c = SignatureControls(s, lambda: None, choose_file=lambda: _png(tmp_path / "in.png"),
+                          store_dir=str(folder))
+    qtbot.addWidget(c)
+    c._switch.click()
+    assert s.signature_path == str(folder / "signature.png")
+    assert (folder / "signature.png").is_file()
