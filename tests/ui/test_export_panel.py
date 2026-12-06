@@ -648,9 +648,11 @@ def test_on_export_strings_unchanged(qtbot):
 def test_saved_line_stays_in_the_pinned_box_and_the_card_fits(qtbot, tmp_path, monkeypatch, size):
     """Fit measurement (spec Part 1, 2026-12-06). The scroll zone is 208 px at
     1280x800; with TIFF chosen and the signature off, the options card ends at
-    ~183 px and the LAST EXPORT label starts at ~198 — not fully visible — so
+    ~183 px WITHOUT the Signature switch row and ~203 px with it (Task 6 put the
+    row in), and the LAST EXPORT label starts at ~198 — not fully visible — so
     the Saved line stays in the pinned description box and only the gallery
-    moved into the group. The card and Export… must be on screen."""
+    moved into the group. The card and Export… must be on screen (the margin
+    below the card is 4 px, not 8: the switch row took the rest)."""
     from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication
     from nocturne.ui.theme import build_stylesheet
@@ -673,7 +675,7 @@ def test_saved_line_stays_in_the_pinned_box_and_the_card_fits(qtbot, tmp_path, m
         assert scroll.verticalScrollBar().value() == 0
         r = QRect(p.options_card.mapTo(view, p.options_card.rect().topLeft()),
                   p.options_card.size())
-        assert view.rect().contains(r) and r.bottom() <= view.height() - 8, r.getRect()
+        assert view.rect().contains(r) and r.bottom() <= view.height() - 4, r.getRect()
         eb = p.export_btn
         assert eb.isVisible() and not scroll.isAncestorOf(eb)
     finally:

@@ -191,6 +191,10 @@ class SignatureControls(QWidget):
             return None
         return dataclasses.replace(spec_from_settings(self._s), place=self._effective_place())
 
+    def show_note(self, text: str) -> None:
+        """The owner's way to say why an export went out unsigned."""
+        self._show_note(text)
+
     def flush_save(self) -> None:
         """Write any setting change still waiting for the debounce."""
         self._save_timer.stop()
