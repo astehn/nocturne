@@ -53,6 +53,12 @@ PHOTOMETRY_RADIUS = 6.0          # px; holds a Seestar star (FWHM 2.2-2.6 px) wh
 # A star counts only where the frame really shows it. "Positive flux" alone
 # passes half of pure noise, so a starless frame would still yield a ratio.
 PHOTOMETRY_MIN_SNR = 3.0
+# A frame clipped where CLIP_PLATEAU_PIXELS sit within CLIP_PLATEAU_TOL of its
+# maximum; a star peaking above CLIP_MARGIN of that ceiling is then left out,
+# its core being clipped or in the sensor's non-linear top.
+CLIP_PLATEAU_PIXELS = 4
+CLIP_PLATEAU_TOL = 0.001
+CLIP_MARGIN = 0.9
 TOO_FEW_STARS = "too few stars to compare brightness with the reference"
 
 
@@ -116,9 +122,33 @@ def _flux_ratio(lum: np.ndarray, matrix: np.ndarray) -> float | None:
     sub, rms = _sky_subtracted(lum)
     flux, ok = _aperture_flux(sub, rms, np.ascontiguousarray(pts[0]),
                               np.ascontiguousarray(pts[1]))
+    # The reference's peak cap says nothing about THIS frame: a short reference
+    # leaves a long frame's bright stars clipped, which read 15% low in review.
+    ok &= _unclipped(np.asarray(lum, dtype=np.float32), pts[0], pts[1])
     if int(ok.sum()) < PHOTOMETRY_MIN_STARS:
         return None
     return float(np.median(flux[ok] / ref_flux[ok]))
+
+
+def _unclipped(lum: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """True where the frame's own peak near a star is clear of clipping.
+
+    Clipping shows as a plateau of pixels at the frame's ceiling. A frame with
+    none clipped nothing — relative to its maximum alone, a faint frame's
+    brightest stars would be thrown out for being its brightest."""
+    h, w = lum.shape
+    ceiling = float(lum.max())
+    if int(np.count_nonzero(lum >= ceiling * (1 - CLIP_PLATEAU_TOL))) < CLIP_PLATEAU_PIXELS:
+        return np.ones(len(x), dtype=bool)
+    cap = CLIP_MARGIN * ceiling
+    xi = np.clip(np.rint(x).astype(int), 0, w - 1)
+    yi = np.clip(np.rint(y).astype(int), 0, h - 1)
+    peak = np.zeros(len(xi), dtype=np.float32)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            peak = np.maximum(peak, lum[np.clip(yi + dy, 0, h - 1),
+                                        np.clip(xi + dx, 0, w - 1)])
+    return peak < cap
 
 
 def _init(ref_path: str, gas: bool = False, photometry: bool = False) -> None:

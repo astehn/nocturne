@@ -22,10 +22,6 @@ from .register_pool import register_frames
 from .register import RegistrationError, find_transform, warp_with_validity
 
 
-MIXED_DRIZZLE_REFUSAL = ("Drizzle cannot yet combine frames from different sites "
-                         "or exposure lengths; stack without Drizzle")
-
-
 def _setup_of_path(path: str) -> tuple[float, int | None] | None:
     """A sub's setup from its header alone, as grading keys it (nights.setup_of).
 
@@ -293,11 +289,11 @@ def run_stack(opts: StackOptions, *, on_progress=None) -> StackResult:
     # untouched — every existing session is single-setup.
     mixed = len({_setup_of_path(p) for p in paths} - {None}) > 1
     if mixed and opts.method == "drizzle":
-        # drizzle_clipped could take a per-frame weight through weight_map, but
-        # its pass-1 clip statistics are unweighted and its coverage is read
-        # off the accumulated weight, so a weighted frame would shrink the
-        # auto-crop. Refused before minutes of registration, not after.
-        raise ValueError(MIXED_DRIZZLE_REFUSAL)
+        # drizzle_clipped's clip statistics are unweighted and its coverage is
+        # read off the accumulated weight, so a weighted frame would shrink the
+        # auto-crop. Drizzle keeps today's unweighted path instead of refusing:
+        # refusing dropped mixed mosaic panels and failed after Stack was pressed.
+        mixed = False
 
     ref_path = paths[0]
     ref_img = load_sub(ref_path, normalize=False)

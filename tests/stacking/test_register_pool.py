@@ -261,7 +261,7 @@ def test_a_pool_that_dies_mid_run_falls_back_on_the_same_path(monkeypatch, force
     assert calls == [(False, True)]
 
 
-def test_photometry_agrees_between_serial_and_pool(tmp_path, force_pool):
+def test_photometry_agrees_between_serial_and_pool(tmp_path, monkeypatch, force_pool):
     """The reference's stars are found once per process in _init; a pool
     worker and the serial fallback must still measure the same ratios, and
     the reference's own stars must give a ratio of 1."""
@@ -274,8 +274,13 @@ def test_photometry_agrees_between_serial_and_pool(tmp_path, force_pool):
         paths.append(str(p))
     serial = register_pool.register_frames(paths, paths[0], workers=1,
                                            photometry=True)
+    made = []
+    real_make = register_pool._make_pool
+    monkeypatch.setattr(register_pool, "_make_pool",
+                        lambda *a, **k: made.append(1) or real_make(*a, **k))
     pooled = register_pool.register_frames(paths, paths[0], workers=3,
                                            photometry=True)
+    assert made, "the pool must really run, or this compares serial with serial"
     assert [r.reason for r in serial] == [None] * 4
     assert [r.flux_ratio for r in serial] == [r.flux_ratio for r in pooled]
     assert serial[0].flux_ratio == pytest.approx(1.0, abs=1e-6)

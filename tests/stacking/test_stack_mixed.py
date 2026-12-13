@@ -248,20 +248,32 @@ def test_unmeasurable_frame_is_rejected_plainly(tmp_path, monkeypatch):
         "too few stars to compare brightness with the reference"
 
 
-def test_mixed_drizzle_is_refused_before_registration(tmp_path, monkeypatch):
-    """drizzle_clipped's clip statistics are unweighted and its coverage is read
-    off the accumulated weight, so it cannot take per-frame noise weights
-    cleanly. Refused up front, not after minutes of Phase A."""
-    calls = []
+def test_mixed_drizzle_keeps_todays_unweighted_path(tmp_path, monkeypatch):
+    """drizzle_clipped cannot take per-frame weights cleanly, and refusing a
+    mixed set dropped mosaic panels. So drizzle runs exactly as before: no
+    photometry, no weights."""
+    seen = []
     monkeypatch.setattr(stacker, "register_frames",
-                        lambda *a, **k: calls.append(1) or [])
+                        lambda *a, **k: seen.append(k.get("photometry")) or [])
     cat = _catalogue()
     paths = _frames(tmp_path, cat, _A, 2, "a") + _frames(tmp_path, cat, _B, 2, "b")
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(ValueError, match="not enough frames"):
         run_stack(StackOptions("drizzle", 3.0, paths, str(tmp_path / "m.fits")))
-    assert str(exc.value) == ("Drizzle cannot yet combine frames from different "
-                              "sites or exposure lengths; stack without Drizzle")
-    assert calls == []
+    assert seen == [False]
+
+
+def test_a_frames_own_clipped_stars_are_left_out():
+    """The reference's peak cap cannot see saturation in a longer frame."""
+    from nocturne.stacking import register_pool
+    lum = np.zeros((40, 40), dtype=np.float32)
+    lum[9:12, 9:12] = 1.0      # clipped star: a plateau at the ceiling
+    lum[30, 30] = 0.3          # ordinary star
+    xs, ys = np.array([10.4, 30.0]), np.array([9.6, 30.0])
+    assert register_pool._unclipped(lum, xs, ys).tolist() == [False, True]
+    # No plateau, nothing clipped: the brightest star of a faint frame stays.
+    lum[9:12, 9:12] = 0.0
+    lum[10, 10] = 1.0
+    assert register_pool._unclipped(lum, xs, ys).tolist() == [True, True]
 
 
 def test_a_single_setup_stack_does_not_measure_photometry(tmp_path, monkeypatch):
