@@ -246,11 +246,44 @@ def test_a_pool_that_dies_mid_run_falls_back_on_the_same_path(monkeypatch, force
 
     calls = []
 
-    def fake_serial(paths, ref_path, on_progress, check_cancel, gas=False):
-        calls.append(gas)
+    def fake_serial(paths, ref_path, on_progress, check_cancel, gas=False,
+                    photometry=False):
+        calls.append((gas, photometry))
         return []
 
     monkeypatch.setattr(register_pool, "_make_pool", lambda *a, **k: DyingPool())
     monkeypatch.setattr(register_pool, "_serial", fake_serial)
     register_pool.register_frames(["a", "b", "c"], "ref", workers=2, gas=True)
-    assert calls == [True]
+    assert calls == [(True, False)]
+    # The same bug for a mixed-setup stack would lose every flux ratio.
+    calls.clear()
+    register_pool.register_frames(["a", "b", "c"], "ref", workers=2, photometry=True)
+    assert calls == [(False, True)]
+
+
+def test_photometry_agrees_between_serial_and_pool(tmp_path, force_pool):
+    """The reference's stars are found once per process in _init; a pool
+    worker and the serial fallback must still measure the same ratios, and
+    the reference's own stars must give a ratio of 1."""
+    from tests.stacking.test_stack_mixed import _catalogue, _render
+    cat = _catalogue()
+    paths = []
+    for i, gain in enumerate((1.0, 1.0, 0.5, 0.15)):
+        p = tmp_path / f"p{i}.fit"
+        write_color_fits(p, _render(cat, 0, gain, 50.0, 0.5, i), exptime=10.0)
+        paths.append(str(p))
+    serial = register_pool.register_frames(paths, paths[0], workers=1,
+                                           photometry=True)
+    pooled = register_pool.register_frames(paths, paths[0], workers=3,
+                                           photometry=True)
+    assert [r.reason for r in serial] == [None] * 4
+    assert [r.flux_ratio for r in serial] == [r.flux_ratio for r in pooled]
+    assert serial[0].flux_ratio == pytest.approx(1.0, abs=1e-6)
+    assert [r.flux_ratio for r in serial[1:]] == pytest.approx([1.0, 0.5, 0.15], rel=0.03)
+
+
+def test_no_photometry_unless_asked(tmp_path):
+    """A single-setup stack must not pay for, or carry, a measurement."""
+    paths = _subs(tmp_path, n=4)
+    assert all(r.flux_ratio is None
+               for r in register_pool.register_frames(paths[1:], paths[0], workers=1))
