@@ -83,3 +83,22 @@ def normalize_to(data: np.ndarray, stats, ref_stats) -> np.ndarray:
     factor = np.where(scale > 0, ref_scale / np.where(scale > 0, scale, 1.0), 1.0)
     out = (work - loc) * factor + ref_loc
     return (out[..., 0] if mono else out).astype(np.float32)
+
+
+def normalize_signal(data: np.ndarray, stats, ref_stats, k: float) -> np.ndarray:
+    """Bring a frame from ANOTHER setup to the reference's signal level.
+
+    normalize_to matches sky noise, which is right within one setup and wrong
+    across two: a home 10 s frame is scaled ~2.7x where its stars need ~6.8x
+    (IC 410, 2026-12-13), so they would arrive ~2.5x too faint. `k` is
+    1 / (measured star-flux ratio); one scalar for every channel, since the
+    optics are the same and colour must not be rescaled. The per-channel sky
+    location is still removed.
+    """
+    loc, _ = stats
+    ref_loc, _ = ref_stats
+    arr = np.asarray(data, dtype=np.float32)
+    mono = arr.ndim == 2
+    work = arr[..., None] if mono else arr
+    out = (work - loc) * float(k) + ref_loc
+    return (out[..., 0] if mono else out).astype(np.float32)

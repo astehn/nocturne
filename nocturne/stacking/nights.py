@@ -65,6 +65,17 @@ def night_label(key: date | None, with_year: bool = False) -> str:
     return f"{text} {key.year}" if with_year else text
 
 
+def setup_of(s) -> tuple[float, int | None]:
+    """A frame's setup: (exposure to 0.1 s, site longitude to the nearest degree).
+
+    Two sites or two exposure lengths are two shoots inside one night key: his
+    home 10 s and Texas 60 s subs share 12 Dec, yet their background spread
+    differs 3x (0.5 vs 1.5). Missing values still give a key, never a crash."""
+    exp = getattr(s, "exposure", 0.0) or 0.0
+    lon = getattr(s, "site_long", None)
+    return (round(float(exp), 1), None if lon is None else round(lon))
+
+
 @dataclass(frozen=True)
 class Night:
     key: date | None

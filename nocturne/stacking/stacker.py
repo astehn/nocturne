@@ -1,21 +1,48 @@
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import numpy as np
 
 from ..core.export import save_fits
 from ..core.image import AstroImage
 from ..core.tasks import current
+from .capture_time import read_capture
 from .coverage import full_coverage_bounds
 from .drizzle_stack import DRIZZLE_SCALE, PIXFRAC, drizzle_clipped
 from .frames import load_sub, luminance
 from .integrate import average_integrate, sigma_clip_integrate
-from .normalize import frame_stats, normalize_to
+from .nights import setup_of
+from .normalize import frame_stats, normalize_signal, normalize_to
 from .parallel import ordered_results, plan_workers
 from .register_pool import register_frames
 from .register import RegistrationError, find_transform, warp_with_validity
+
+
+def _setup_of_path(path: str) -> tuple[float, int | None] | None:
+    """A sub's setup from its header alone, as grading keys it (nights.setup_of).
+
+    Header-only, 0.24 ms a read: deciding a mixed stack must not cost a pass
+    over the pixels. None when the file cannot be read at all: Phase A rejects
+    it as unreadable, and letting it vote as a setup of its own would turn a
+    one-setup stack with one corrupt file into a "mixed" one.
+    """
+    from astropy.io import fits
+    try:
+        raw = fits.getheader(path, 0).get("EXPTIME")
+    except Exception:          # noqa: BLE001 — a bad file must not lose the stack
+        return None
+    try:
+        exposure = float(raw or 0.0)
+    except (TypeError, ValueError):
+        exposure = 0.0
+    if not math.isfinite(exposure):
+        exposure = 0.0
+    _, site = read_capture(path)
+    return setup_of(SimpleNamespace(exposure=exposure, site_long=site))
 
 
 def _check_cancel() -> None:
@@ -204,6 +231,9 @@ class StackResult:
     # on different scales — undoing that is the difference between a seam and a
     # smooth join. Defaulted so existing positional construction is unaffected.
     peak: float = 0.0
+    # Each used frame's star flux relative to the reference, for a stack that
+    # mixed setups; empty for a single-setup stack, which is not measured.
+    flux_ratios: dict = field(default_factory=dict)
 
 
 def _recentre(transforms: dict, used: list) -> None:
@@ -254,6 +284,17 @@ def run_stack(opts: StackOptions, *, on_progress=None) -> StackResult:
     if len(paths) < 3:
         raise ValueError("need at least 3 frames to stack")
 
+    # Two sites or exposure lengths in one stack: frames are then matched on
+    # star SIGNAL and weighted by noise. Everything else takes today's path
+    # untouched — every existing session is single-setup.
+    mixed = len({_setup_of_path(p) for p in paths} - {None}) > 1
+    if mixed and opts.method == "drizzle":
+        # drizzle_clipped's clip statistics are unweighted and its coverage is
+        # read off the accumulated weight, so a weighted frame would shrink the
+        # auto-crop. Drizzle keeps today's unweighted path instead of refusing:
+        # refusing dropped mixed mosaic panels and failed after Stack was pressed.
+        mixed = False
+
     ref_path = paths[0]
     ref_img = load_sub(ref_path, normalize=False)
     ref_lum = luminance(ref_img.data)
@@ -267,6 +308,10 @@ def run_stack(opts: StackOptions, *, on_progress=None) -> StackResult:
     # — see normalize.py.
     ref_stats = frame_stats(ref_img.data)
     norm_stats = {ref_path: ref_stats}
+    # Mixed stacks only: star flux vs the reference, and the frame's sky noise
+    # once matched on signal (sigma_i = mean(scale_i) / ratio_i), its weight.
+    ratios = {ref_path: 1.0}
+    noise = {ref_path: float(np.mean(ref_stats[1]))}
     used = [ref_path]
     rejected: list = []
     n = len(paths)
@@ -301,10 +346,17 @@ def run_stack(opts: StackOptions, *, on_progress=None) -> StackResult:
 
     for res in register_frames(paths[1:], ref_path, workers=plan.count,
                                on_progress=_phase_a_progress,
-                               check_cancel=_check_cancel):
+                               check_cancel=_check_cancel, photometry=mixed):
         if res.reason is not None:
             rejected.append((res.path, res.reason))
             continue
+        if mixed:
+            sigma = float(np.mean(res.stats[1])) / res.flux_ratio
+            if not (math.isfinite(sigma) and sigma > 0):
+                rejected.append((res.path, "no measurable sky noise"))
+                continue
+            ratios[res.path] = res.flux_ratio
+            noise[res.path] = sigma
         transforms[res.path] = res.matrix
         exposures[res.path] = res.exposure
         norm_stats[res.path] = res.stats
@@ -315,6 +367,8 @@ def run_stack(opts: StackOptions, *, on_progress=None) -> StackResult:
             "not enough frames could be registered — the reference may be too "
             "star-sparse to align (need at least 3)"
         )
+    if mixed and not noise[ref_path] > 0:
+        raise ValueError("the reference frame has no measurable sky noise")
 
     _recentre(transforms, used)
 
@@ -338,6 +392,10 @@ def run_stack(opts: StackOptions, *, on_progress=None) -> StackResult:
         # zero and the validity mask keeps it out of the average, whereas
         # correcting afterwards would shift that fill to a plausible-looking
         # sky value.
+        if mixed:
+            data = normalize_signal(load_sub(path, normalize=False).data,
+                                    norm_stats[path], ref_stats, 1.0 / ratios[path])
+            return (*warp_with_validity(data, transforms[path]), noise[path])
         data = normalize_to(load_sub(path, normalize=False).data,
                             norm_stats[path], ref_stats)
         return warp_with_validity(data, transforms[path])
@@ -446,4 +504,4 @@ def run_stack(opts: StackOptions, *, on_progress=None) -> StackResult:
               header=master_header(ref_meta_for_master, len(used), integ,
                                    trimmed=opts.autocrop, scale=out_scale))
     return StackResult(image, used, rejected, len(used), integ, opts.output_path,
-                       peak)
+                       peak, flux_ratios=dict(ratios) if mixed else {})

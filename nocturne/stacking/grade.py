@@ -11,7 +11,7 @@ from ..core.fits_io import is_stacked_master
 from ..core.tasks import current
 from .capture_time import read_capture
 from .frames import load_sub, luminance
-from .nights import split_nights
+from .nights import setup_of, split_nights
 
 
 def _check_cancel() -> None:
@@ -352,7 +352,13 @@ def judge(stats: list[FrameStats], strictness: str = "normal") -> None:
     folder that small always has.
     """
     for night in split_nights(stats):
-        _judge_night(list(night.frames), strictness)
+        # One night can hold two setups (home 10 s + remote 60 s); one set of
+        # limits rejected every frame of the smaller group. Order is preserved.
+        groups: dict = {}
+        for s in night.frames:
+            groups.setdefault(setup_of(s), []).append(s)
+        for group in groups.values():
+            _judge_night(group, strictness)
 
 
 def _judge_night(stats: list[FrameStats], strictness: str) -> None:
