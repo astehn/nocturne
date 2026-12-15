@@ -623,3 +623,10 @@ def test_the_folder_prefix_follows_the_list_as_it_changes(qtbot):
     b.set_frames([other, *[_frame(i, i) for i in range(2)]])
     b._update_preview_header(0)
     assert b.preview_name.text() == "y/g0.fit"
+
+
+def test_the_tooltip_shows_the_brightest_stars_roundness_when_measured(qtbot):
+    stats = _session()
+    stats[4].elongation, stats[4].bright_elongation = 1.18, 3.63
+    b = _browser(qtbot, stats)
+    assert "Round 1.18 (brightest 3.63)" in b.cell_tooltip(4, fb.COL_STARS)

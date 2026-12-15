@@ -884,3 +884,122 @@ def test_a_frame_without_a_site_grades_with_none(tmp_path):
     p = tmp_path / "a.fit"
     write_color_fits(p, make_star_field(shape=(64, 64)))
     assert grade_frame(str(p)).site_long is None
+
+
+# --- trailing that only the bright stars show (2026-12-15) -------------------
+#
+# A jolt part-way through an exposure leaves every star a tail at a few percent
+# of its peak. On a bright star that tail is far above the noise; on a faint one
+# it is below the detection threshold, and faint stars are ~90% of what sep
+# finds — so the all-star median read 1.18 on his IC 410 frame whose 50
+# brightest stars were 3.63x long.
+
+def _tailed_field(seed=0, tail=0.06, shape=(700, 700)):
+    rng = np.random.default_rng(seed)
+    img = rng.normal(0.0, 1.0, shape).astype(np.float32) + 100.0
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+    def star(y, x, peak):
+        core = peak * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.4 ** 2))
+        # the tail: the star's position held for a moment 1..14 px to the left
+        t = np.zeros(shape, np.float32)
+        for d in range(1, 15):
+            t += np.exp(-((xx - (x - d)) ** 2 + (yy - y) ** 2) / (2 * 1.4 ** 2))
+        return core + tail * peak * t
+    for _ in range(400):                                # faint: tail invisible
+        img += star(rng.uniform(20, shape[0] - 20), rng.uniform(30, shape[1] - 20),
+                    rng.uniform(12, 25))
+    for _ in range(60):                                 # bright: tail obvious
+        img += star(rng.uniform(20, shape[0] - 20), rng.uniform(30, shape[1] - 20),
+                    rng.uniform(600, 900))
+    return img
+
+
+def test_measure_sees_a_tail_that_only_the_bright_stars_show():
+    star_count, _f, _b, elong, _s, bright = g._measure(_tailed_field(tail=0.06))
+    assert star_count > 200
+    assert elong < 1.3, "precondition: the all-star median must miss this tail"
+    assert bright > 2.0, f"the bright stars' tail went unseen ({bright:.2f})"
+    _c, _f, _b, elong0, _s, bright0 = g._measure(_tailed_field(tail=0.0))
+    assert bright0 < 1.3, "round bright stars must read round"
+
+
+def test_measure_leaves_bright_elongation_unmeasured_with_too_few_stars():
+    img = np.random.default_rng(1).normal(100.0, 1.0, (400, 400)).astype(np.float32)
+    assert g._measure(img)[5] == 0.0
+
+
+def _bright_session(n=40):
+    stats = [_fs(path=f"f{i}.fit", elongation=1.15 + 0.002 * (i % 10))
+             for i in range(n)]
+    for i, s in enumerate(stats):
+        s.bright_elongation = 1.08 + 0.002 * (i % 10)
+    return stats
+
+
+@pytest.mark.parametrize("strictness", ["relaxed", "normal", "strict"])
+def test_a_frame_with_trailed_bright_stars_is_rejected(strictness):
+    stats = _bright_session()
+    jolted = _fs(path="jolted.fit", elongation=1.16)    # all-star median: normal
+    jolted.bright_elongation = 3.63
+    stats.append(jolted)
+    judge(stats, strictness)
+    assert not jolted.included and jolted.reason_code == "trailed"
+    assert "3.63" in jolted.reason and "brightest" in jolted.reason_detail
+    assert all(s.included for s in stats if s is not jolted)
+
+
+def test_the_bright_gate_never_changes_a_verdict_the_old_gates_made():
+    """His rule from 2026-09-01: trailing rejection "works good as it is". The
+    new gate may only ADD rejections. Every frame an old gate rejects here ALSO
+    has trailed bright stars, so a bright gate placed ahead of any of them
+    relabels it — a roofed frame turning "trailed" splits the verdict's
+    late-night "something in the way" cluster."""
+    def session():
+        stats = [_fs(path=f"f{i}.fit", fwhm=2.4 + 0.01 * (i % 7),
+                     elongation=1.12 + 0.01 * (i % 9)) for i in range(50)]
+        for i, s in enumerate(stats):
+            s.bg_spread = 0.30 + 0.01 * (i % 5)
+        stats[3].elongation = 1.8                       # all-star trailed
+        stats[9].fwhm = 3.6                             # soft
+        stats[14].bg_spread = 4.0                       # roof
+        stats[20].star_count = 100                      # clouds
+        stats[27].background = 9000.0                   # bright sky (kept)
+        return stats
+    old, new = session(), session()
+    for i, s in enumerate(new):
+        s.bright_elongation = 1.05 + 0.003 * (i % 11)
+    for i in (3, 9, 14, 20):
+        new[i].bright_elongation = 2.5
+    # 27 keeps round bright stars: a bright-sky frame is only WARNED, so a
+    # trailed one is rightly a new rejection — not what this test is about.
+    new[33].bright_elongation = 2.5                     # the only NEW rejection
+    judge(old)
+    judge(new)
+    for i, (o, n) in enumerate(zip(old, new)):
+        if i == 33:
+            assert o.included and not n.included and n.reason_code == "trailed"
+            continue
+        assert (n.included, n.reason_code, n.reason, n.warning) == \
+               (o.included, o.reason_code, o.reason, o.warning), i
+    assert old[14].reason_code == "obstructed" and old[27].warning
+
+
+def test_unmeasured_bright_elongation_is_left_out_of_the_bright_gate():
+    stats = _bright_session()
+    for s in stats[:30]:
+        s.bright_elongation = 0.0            # e.g. frames with under 50 stars
+    judge(stats)
+    assert all(s.included for s in stats)
+
+
+def test_a_frame_with_trailed_bright_stars_is_never_the_reference():
+    """The gate keeps it out of the pool; the ranking itself is left alone, so
+    the reference (and with it the master's framing) changes for no other frame."""
+    stats = _bright_session()
+    for s in stats:
+        s.fwhm = 2.40
+    jolted = stats[0]
+    jolted.fwhm, jolted.bright_elongation = 2.10, 3.0  # the sharpest, by FWHM
+    judge(stats)
+    ref = g.pick_reference(stats)
+    assert ref is not None and ref is not jolted
