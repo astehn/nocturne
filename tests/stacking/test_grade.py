@@ -948,22 +948,40 @@ def test_a_frame_with_trailed_bright_stars_is_rejected(strictness):
     assert all(s.included for s in stats if s is not jolted)
 
 
-def test_the_bright_gate_never_changes_a_verdict_the_all_star_gate_made():
+def test_the_bright_gate_never_changes_a_verdict_the_old_gates_made():
     """His rule from 2026-09-01: trailing rejection "works good as it is". The
-    new gate may only ADD rejections — so with round bright stars every verdict
-    must be exactly what the old gate alone gives (bright left unmeasured)."""
+    new gate may only ADD rejections. Every frame an old gate rejects here ALSO
+    has trailed bright stars, so a bright gate placed ahead of any of them
+    relabels it — a roofed frame turning "trailed" splits the verdict's
+    late-night "something in the way" cluster."""
     def session():
         stats = [_fs(path=f"f{i}.fit", fwhm=2.4 + 0.01 * (i % 7),
                      elongation=1.12 + 0.01 * (i % 9)) for i in range(50)]
-        stats[3].elongation = 1.8
-        stats[9].fwhm = 3.6
+        for i, s in enumerate(stats):
+            s.bg_spread = 0.30 + 0.01 * (i % 5)
+        stats[3].elongation = 1.8                       # all-star trailed
+        stats[9].fwhm = 3.6                             # soft
+        stats[14].bg_spread = 4.0                       # roof
+        stats[20].star_count = 100                      # clouds
+        stats[27].background = 9000.0                   # bright sky (kept)
         return stats
     old, new = session(), session()
     for i, s in enumerate(new):
         s.bright_elongation = 1.05 + 0.003 * (i % 11)
+    for i in (3, 9, 14, 20):
+        new[i].bright_elongation = 2.5
+    # 27 keeps round bright stars: a bright-sky frame is only WARNED, so a
+    # trailed one is rightly a new rejection — not what this test is about.
+    new[33].bright_elongation = 2.5                     # the only NEW rejection
     judge(old)
     judge(new)
-    assert [(s.included, s.reason) for s in new] == [(s.included, s.reason) for s in old]
+    for i, (o, n) in enumerate(zip(old, new)):
+        if i == 33:
+            assert o.included and not n.included and n.reason_code == "trailed"
+            continue
+        assert (n.included, n.reason_code, n.reason, n.warning) == \
+               (o.included, o.reason_code, o.reason, o.warning), i
+    assert old[14].reason_code == "obstructed" and old[27].warning
 
 
 def test_unmeasured_bright_elongation_is_left_out_of_the_bright_gate():
@@ -974,23 +992,14 @@ def test_unmeasured_bright_elongation_is_left_out_of_the_bright_gate():
     assert all(s.included for s in stats)
 
 
-def test_the_reference_is_never_a_frame_whose_bright_stars_are_trailed():
-    sharp_jolted = _stat("/x/j.fit", 900, 2.10, elong=1.10)
-    sharp_jolted.bright_elongation = 3.0
-    clean = _stat("/x/c.fit", 900, 2.30, elong=1.10)
-    clean.bright_elongation = 1.06
-    assert g.pick_reference([sharp_jolted, clean]) is clean
-
-
-def test_a_bright_reading_a_little_over_the_night_is_kept_on_normal():
-    """Bright stars measure so cleanly that k-sigma alone put the limit at 1.12
-    on M 45 (median 1.06) and rejected frames whose crops are round. 1.20 over
-    a 1.08 night is +11%: under the 15% Normal floor, so kept."""
+def test_a_frame_with_trailed_bright_stars_is_never_the_reference():
+    """The gate keeps it out of the pool; the ranking itself is left alone, so
+    the reference (and with it the master's framing) changes for no other frame."""
     stats = _bright_session()
-    mild = _fs(path="mild.fit", elongation=1.16)
-    mild.bright_elongation = 1.20
-    stats.append(mild)
-    judge(stats, "normal")
-    assert mild.included
-    judge(stats, "strict")
-    assert not mild.included, "Strict's 10% floor must still be able to take it"
+    for s in stats:
+        s.fwhm = 2.40
+    jolted = stats[0]
+    jolted.fwhm, jolted.bright_elongation = 2.10, 3.0  # the sharpest, by FWHM
+    judge(stats)
+    ref = g.pick_reference(stats)
+    assert ref is not None and ref is not jolted

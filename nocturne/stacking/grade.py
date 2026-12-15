@@ -166,17 +166,13 @@ def _measure(lum: np.ndarray) -> tuple[int, float, float, float, float, float]:
         fwhm = 0.0
         elongation = 1.0
     bright = 0.0
-    if star_count >= _BRIGHT_N:
+    # Twice N, so the brightest 50 are a real subset: of 55 stars they are
+    # nearly all of them, and would read the faint stars' number instead.
+    if star_count >= 2 * _BRIGHT_N:
         brightest = np.argsort(-objects["flux"])[:_BRIGHT_N]
         bright = float(np.median(ratios[brightest]))
     return star_count, fwhm, float(bkg.globalback), elongation, bg_spread, bright
 
-
-def shape_of(s) -> float:
-    """The worse of a frame's two roundness readings, for the score and the
-    reference — a frame whose bright stars are trailed is a poor thing to align
-    a session to even when the faint ones read round."""
-    return max(s.elongation, getattr(s, "bright_elongation", 0.0) or 0.0)
 
 
 def _score(star_count: int, fwhm: float, background: float, elongation: float) -> float:
@@ -209,7 +205,9 @@ def grade_frame(path: str) -> FrameStats:
         img = load_sub(path, normalize=False)
         star_count, fwhm, background, elongation, bg_spread, bright = \
             _measure(luminance(img.data))
-        score = _score(star_count, fwhm, background, max(elongation, bright))
+        # The score and the reference keep the all-star reading: a frame whose
+        # bright stars are trailed is rejected, and so never a candidate.
+        score = _score(star_count, fwhm, background, elongation)
         return FrameStats(path, star_count, fwhm, background, float(score), True,
                           elongation=elongation, bg_spread=bg_spread,
                           bright_elongation=bright,
@@ -463,15 +461,6 @@ def _judge_night(stats: list[FrameStats], strictness: str) -> None:
             s.reason = f"{REASON_TRAILED} ({s.elongation:.2f}× long, limit {round_gate:.2f})"
             s.reason_detail = (f"{DETAIL_TRAILED} — stars are {s.elongation:.2f}× longer "
                                f"than they are wide; the limit is {round_gate:.2f}.")
-        elif bright_gate is not None and s.bright_elongation > bright_gate:
-            s.included = False
-            s.reason_code = "trailed"
-            s.reason = (f"{REASON_TRAILED} ({s.bright_elongation:.2f}× long, "
-                        f"limit {bright_gate:.2f})")
-            s.reason_detail = (f"{DETAIL_TRAILED} — the brightest stars are "
-                               f"{s.bright_elongation:.2f}× longer than they are wide; "
-                               f"the limit is {bright_gate:.2f}. The faint ones read "
-                               f"{s.elongation:.2f}: their tails are too dim to detect.")
         elif spread_gate is not None and s.bg_spread > spread_gate:
             s.included = False
             s.reason_code = "obstructed"
@@ -479,6 +468,18 @@ def _judge_night(stats: list[FrameStats], strictness: str) -> None:
             s.reason_detail = (f"{DETAIL_OBSTRUCTED} — the background varies "
                                f"{s.bg_spread:.1f}× the frame's noise across the picture; "
                                f"the limit is {spread_gate:.1f}.")
+        # LAST of the rejections, so it can only claim frames nothing else did:
+        # a roofed frame's bright stars can read long too, and it must stay
+        # "obstructed" — the verdict's late-night cluster is built from that.
+        elif bright_gate is not None and s.bright_elongation > bright_gate:
+            s.included = False
+            s.reason_code = "trailed"
+            s.reason = (f"{REASON_TRAILED} (brightest {s.bright_elongation:.2f}× long, "
+                        f"limit {bright_gate:.2f})")
+            s.reason_detail = (f"{DETAIL_TRAILED} — the brightest stars are "
+                               f"{s.bright_elongation:.2f}× longer than they are wide; "
+                               f"the limit is {bright_gate:.2f}. The faint ones read "
+                               f"{s.elongation:.2f}: their tails are too dim to detect.")
         elif s.background > bg_gate:
             s.warning = WARN_SKY
 
@@ -515,7 +516,7 @@ def pick_reference(stats: list["FrameStats"]):
     if not included:
         return None
     pool = [s for s in included if s.star_count >= _REF_MIN_STARS] or included
-    return min(pool, key=lambda s: s.fwhm * max(shape_of(s), 1e-6))
+    return min(pool, key=lambda s: s.fwhm * max(s.elongation, 1e-6))
 
 
 def grade_frames(paths: list[str], on_progress=None,
