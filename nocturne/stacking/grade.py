@@ -71,6 +71,13 @@ class FrameStats:
     # geometric mean of the axes, so a star stretched along one axis and
     # squeezed along the other scores an identical FWHM to a round one.
     elongation: float = 1.0
+    # The same ratio over only the _BRIGHT_N brightest stars; 0.0 = not
+    # measured. A jolt part-way through an exposure leaves each star a tail at a
+    # few percent of its peak — plain on a bright star, below the detection
+    # threshold on a faint one — and faint stars are ~90% of detections, so
+    # `elongation` reads normal. His IC 410 frame of 2026-12-13 03:43: all stars
+    # 1.18, the 50 brightest 3.63, tails visible in the preview.
+    bright_elongation: float = 0.0
     # Background non-uniformity: (p99-p1) of sep's background map over the
     # frame's noise. Kept separate from `background` because that CANNOT see
     # it: globalback is one scalar for the whole frame, so a dark roof across a
@@ -118,7 +125,7 @@ def is_left_out(s) -> bool:
                             and getattr(s, "reason_code", "") == "measure_failed")
 
 
-def _measure(lum: np.ndarray) -> tuple[int, float, float, float, float]:
+def _measure(lum: np.ndarray) -> tuple[int, float, float, float, float, float]:
     lum = np.ascontiguousarray(lum, dtype=np.float32)
     bkg = sep.Background(lum)
     back = bkg.back()
@@ -153,11 +160,23 @@ def _measure(lum: np.ndarray) -> tuple[int, float, float, float, float]:
         # Every detection, flagged or not: dropping sep's flagged objects was
         # tried and measured on real frames to move the result by at most 0.11%,
         # because they are ~1% of detections and the median absorbs them.
-        elongation = float(np.median(objects["a"] / np.maximum(objects["b"], 1e-6)))
+        ratios = objects["a"] / np.maximum(objects["b"], 1e-6)
+        elongation = float(np.median(ratios))
     else:
         fwhm = 0.0
         elongation = 1.0
-    return star_count, fwhm, float(bkg.globalback), elongation, bg_spread
+    bright = 0.0
+    if star_count >= _BRIGHT_N:
+        brightest = np.argsort(-objects["flux"])[:_BRIGHT_N]
+        bright = float(np.median(ratios[brightest]))
+    return star_count, fwhm, float(bkg.globalback), elongation, bg_spread, bright
+
+
+def shape_of(s) -> float:
+    """The worse of a frame's two roundness readings, for the score and the
+    reference — a frame whose bright stars are trailed is a poor thing to align
+    a session to even when the faint ones read round."""
+    return max(s.elongation, getattr(s, "bright_elongation", 0.0) or 0.0)
 
 
 def _score(star_count: int, fwhm: float, background: float, elongation: float) -> float:
@@ -188,10 +207,12 @@ def grade_frame(path: str) -> FrameStats:
                               reason_code="not_raw", reason=REASON_NOT_RAW,
                               error=True, captured=captured, site_long=site_long)
         img = load_sub(path, normalize=False)
-        star_count, fwhm, background, elongation, bg_spread = _measure(luminance(img.data))
-        score = _score(star_count, fwhm, background, elongation)
+        star_count, fwhm, background, elongation, bg_spread, bright = \
+            _measure(luminance(img.data))
+        score = _score(star_count, fwhm, background, max(elongation, bright))
         return FrameStats(path, star_count, fwhm, background, float(score), True,
                           elongation=elongation, bg_spread=bg_spread,
+                          bright_elongation=bright,
                           exposure=float(img.metadata.get("exposure", 0.0) or 0.0),
                           target=str(img.metadata.get("target") or ""),
                           captured=captured, site_long=site_long)
@@ -317,6 +338,24 @@ FLOOR_SPREAD = 1.0
 # rather than sky. Real subs are far above this — the Seestar's are 1080x1920.
 _SPREAD_MIN_EDGE = 384
 STRICTNESS_FLOOR_ROUND = {"relaxed": 0.10, "normal": 0.05, "strict": 0.02}
+
+# How many of the brightest stars the second roundness reading uses. A median
+# over 50 shrugs off a double or a galaxy among them. Measured on IC 410
+# 2026-12-12 (287 frames, Relaxed): the top 50 and the top 200 reject the same
+# 56; much wider and the faint stars start diluting it again (all stars: 46,
+# missing 27 frames with visible tails).
+_BRIGHT_N = 50
+
+# The bright-star gate's floors are WIDER than the all-star ones above. Bright
+# stars measure cleanly, so a night's spread is tight and k-sigma alone put the
+# limit at 1.12 on M 45 (2026-11-29, median 1.06) — rejecting 17 frames whose
+# crops show round stars. Crops across six Starfront nights put the visible
+# line near 15% over the night's median: 1.12 and 1.22 (+6%, +13%) round, 1.28
+# and 1.30 (+16%, +23%) a visible comma or oval. With these floors no new
+# rejection on those nights is milder than 1.27, and Normal adds 1, 22, 4, 14,
+# 28, 15 and 26 frames on M 45 ×2, NGC 6992, NGC 1499, IC 1805, IC 410 ×2 —
+# and none on his home IC 410 night.
+STRICTNESS_FLOOR_BRIGHT = {"relaxed": 0.25, "normal": 0.15, "strict": 0.10}
 MIN_MEANINGFUL_EXCESS = STRICTNESS_FLOOR["normal"]
 
 # The single source for two numbers that used to be copied by hand into
@@ -383,6 +422,15 @@ def _judge_night(stats: list[FrameStats], strictness: str) -> None:
     shapes = [s.elongation for s in usable if s.star_count > 0]
     round_gate = (reject_limit(shapes, k, STRICTNESS_FLOOR_ROUND[strictness])
                   if shapes else None)
+    # A gate of its own, NOT folded into the one above: the bright stars of a
+    # clean frame read rounder than the faint ones (1.10 against 1.16 on
+    # IC 410), so a merged "worse of the two" number shifted the session's
+    # limits and dropped 9-15 rejections the old gate rightly made. Separate,
+    # it can only add.
+    brights = [s.bright_elongation for s in usable
+               if s.star_count > 0 and s.bright_elongation > 0]
+    bright_gate = (reject_limit(brights, k, STRICTNESS_FLOOR_BRIGHT[strictness])
+                   if brights else None)
     # Session-relative, and it MUST stay that way. An absolute threshold was
     # measured across 14 of Andreas' sessions: deep-sky sits at 0.19-1.62 but
     # wide-field Milky Way frames sit at 22 and 176, because the galactic plane
@@ -415,6 +463,15 @@ def _judge_night(stats: list[FrameStats], strictness: str) -> None:
             s.reason = f"{REASON_TRAILED} ({s.elongation:.2f}× long, limit {round_gate:.2f})"
             s.reason_detail = (f"{DETAIL_TRAILED} — stars are {s.elongation:.2f}× longer "
                                f"than they are wide; the limit is {round_gate:.2f}.")
+        elif bright_gate is not None and s.bright_elongation > bright_gate:
+            s.included = False
+            s.reason_code = "trailed"
+            s.reason = (f"{REASON_TRAILED} ({s.bright_elongation:.2f}× long, "
+                        f"limit {bright_gate:.2f})")
+            s.reason_detail = (f"{DETAIL_TRAILED} — the brightest stars are "
+                               f"{s.bright_elongation:.2f}× longer than they are wide; "
+                               f"the limit is {bright_gate:.2f}. The faint ones read "
+                               f"{s.elongation:.2f}: their tails are too dim to detect.")
         elif spread_gate is not None and s.bg_spread > spread_gate:
             s.included = False
             s.reason_code = "obstructed"
@@ -458,7 +515,7 @@ def pick_reference(stats: list["FrameStats"]):
     if not included:
         return None
     pool = [s for s in included if s.star_count >= _REF_MIN_STARS] or included
-    return min(pool, key=lambda s: s.fwhm * max(s.elongation, 1e-6))
+    return min(pool, key=lambda s: s.fwhm * max(shape_of(s), 1e-6))
 
 
 def grade_frames(paths: list[str], on_progress=None,

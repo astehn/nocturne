@@ -162,9 +162,14 @@ def _display(s, col: int) -> str:
 
 def measures_line(s) -> str:
     """Every measurement of a frame on one line — the two the list shows and
-    the two it no longer does. "Round" is elongation: 1.00 is circular."""
+    the two it no longer does. "Round" is elongation: 1.00 is circular; the
+    brightest stars get their own reading, because a jolt's tail shows only on
+    them (grade.FrameStats.bright_elongation)."""
+    bright = getattr(s, "bright_elongation", 0.0) or 0.0
+    round_ = (f"Round {s.elongation:.2f} (brightest {bright:.2f})" if bright > 0
+              else f"Round {s.elongation:.2f}")
     return (f"Stars {s.star_count} · FWHM {s.fwhm:.2f} px · "
-            f"Round {s.elongation:.2f} · Bg {s.background:.3f}")
+            f"{round_} · Bg {s.background:.3f}")
 
 
 def _tooltip(s, col: int) -> str:
