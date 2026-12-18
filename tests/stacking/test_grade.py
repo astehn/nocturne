@@ -1052,3 +1052,26 @@ def test_a_fully_overcast_night_still_keeps_everything_it_cannot_judge():
     stats = _overcast_night(clear=0, overcast=20)
     g.judge(stats, "normal")
     assert [s for s in stats if s.reason_code == "clouds"] == []
+
+
+def test_badly_trailed_frames_still_count_toward_the_roundness_limit():
+    # Leaving every frame under the star floor out of ALL limits was tried: the
+    # badly trailed frames, which lose most of their stars, left the roundness
+    # limit too, tightening it on 17 of Andreas' nights and rejecting 85
+    # borderline frames that had always been kept. Only zero-star frames leave.
+    rng = np.random.default_rng(7)
+    shapes = [float(1.17 + rng.normal(0, 0.03)) for _ in range(40)]
+    stats = [g.FrameStats(f"/t/ok{i}.fit", 3000, 2.5, 1170.0, 1.0, True,
+                          elongation=e, bg_spread=1.3) for i, e in enumerate(shapes)]
+    smeared = [1.9, 2.1, 2.3, 2.0, 2.2, 1.95]
+    stats += [g.FrameStats(f"/t/smear{i}.fit", 600, 3.4, 1170.0, 0.1, True,
+                           elongation=e, bg_spread=1.3) for i, e in enumerate(smeared)]
+    with_smeared = g.reject_limit(shapes + smeared, 3.0, g.STRICTNESS_FLOOR_ROUND["normal"])
+    without = g.reject_limit(shapes, 3.0, g.STRICTNESS_FLOOR_ROUND["normal"])
+    assert with_smeared > without + 0.01      # the fixture reaches the difference
+    edge = (with_smeared + without) / 2
+    stats.append(g.FrameStats("/t/edge.fit", 3000, 2.5, 1170.0, 1.0, True,
+                              elongation=edge, bg_spread=1.3))
+    g.judge(stats, "normal")
+    assert [s.reason_code for s in stats if "smear" in s.path] == ["clouds"] * 6
+    assert stats[-1].included, stats[-1].reason
