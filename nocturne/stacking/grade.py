@@ -409,11 +409,31 @@ def _judge_night(stats: list[FrameStats], strictness: str) -> None:
     if len(usable) < JUDGE_MIN:
         return  # too few frames to grade reliably — keep everything
 
-    star_median = float(np.median([s.star_count for s in usable]))
+    # Frames with NO stars are left out of the star floor and the sky limits.
+    # On IC 1805, 6 Dec 2026, 133 of 272 frames were clouded out (0 stars,
+    # evenness ~0.3), so the night's median frame was a cloud: the star floor
+    # fell to 15 and kept frames of 76-913 stars against a clear 2,879, and the
+    # obstruction limit fell to 1.33 against clear frames at 1.26-1.45, calling
+    # 52 clean frames "Roof, tree or cloud". Without them: floor 1,440, limit
+    # 2.66, 96 kept instead of 57.
+    #
+    # Only the zero-star frames, and only these limits. Leaving out every frame
+    # under the floor was tried and measured across 12,292 of Andreas' frames:
+    # it also dropped the badly trailed frames, which lose most of their stars,
+    # from the roundness limit, tightening it on 17 nights and rejecting 85
+    # borderline frames nobody had asked to lose. The FWHM and roundness limits
+    # already skip zero-star frames and are exactly what they were.
+    starry = [s for s in usable if s.star_count > 0]
+    # Too few frames with stars to measure against — detection failing on a
+    # defocused or odd night, not cloud — and the night is judged exactly as it
+    # always was, where a zero median meant no floor and nothing called cloud.
+    if len(starry) < JUDGE_MIN:
+        starry = usable
+    star_median = float(np.median([s.star_count for s in starry]))
     star_floor = 0.5 * star_median
     starred = [s.fwhm for s in usable if s.star_count > 0]
     fwhm_gate = reject_limit(starred, k, floor) if starred else None
-    bg_gate = upper_gate([s.background for s in usable], k)
+    bg_gate = upper_gate([s.background for s in starry], k)
     # Same session-relative rule as the others: a uniformly trailed session has
     # no outlier and keeps everything, which is the right answer when the
     # alternative is handing the user nothing.
@@ -436,7 +456,7 @@ def _judge_night(stats: list[FrameStats], strictness: str) -> None:
     # catches a roof deletes every Milky Way frame he owns. Relative, a
     # uniformly structured session has no outlier and keeps everything — the
     # same rule the gates above follow.
-    spreads = [s.bg_spread for s in usable if s.bg_spread > 0]
+    spreads = [s.bg_spread for s in starry if s.bg_spread > 0]
     spread_gate = reject_limit(spreads, k, FLOOR_SPREAD) if spreads else None
 
     for s in usable:
