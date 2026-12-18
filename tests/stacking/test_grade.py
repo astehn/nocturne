@@ -1075,3 +1075,11 @@ def test_badly_trailed_frames_still_count_toward_the_roundness_limit():
     g.judge(stats, "normal")
     assert [s.reason_code for s in stats if "smear" in s.path] == ["clouds"] * 6
     assert stats[-1].included, stats[-1].reason
+
+
+def test_a_night_where_few_frames_show_stars_is_judged_as_before():
+    # 97 frames with no detections and 3 with stars: too few to be a reference.
+    # It was never judged on them, and every frame stayed; it still does.
+    stats = _overcast_night(clear=3, overcast=97)
+    g.judge(stats, "normal")
+    assert [s for s in stats if s.reason_code == "clouds"] == []

@@ -424,12 +424,16 @@ def _judge_night(stats: list[FrameStats], strictness: str) -> None:
     # borderline frames nobody had asked to lose. The FWHM and roundness limits
     # already skip zero-star frames and are exactly what they were.
     starry = [s for s in usable if s.star_count > 0]
-    star_median = (float(np.median([s.star_count for s in starry]))
-                   if starry else 0.0)
+    # Too few frames with stars to measure against — detection failing on a
+    # defocused or odd night, not cloud — and the night is judged exactly as it
+    # always was, where a zero median meant no floor and nothing called cloud.
+    if len(starry) < JUDGE_MIN:
+        starry = usable
+    star_median = float(np.median([s.star_count for s in starry]))
     star_floor = 0.5 * star_median
     starred = [s.fwhm for s in usable if s.star_count > 0]
     fwhm_gate = reject_limit(starred, k, floor) if starred else None
-    bg_gate = upper_gate([s.background for s in (starry or usable)], k)
+    bg_gate = upper_gate([s.background for s in starry], k)
     # Same session-relative rule as the others: a uniformly trailed session has
     # no outlier and keeps everything, which is the right answer when the
     # alternative is handing the user nothing.
