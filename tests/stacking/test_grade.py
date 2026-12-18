@@ -1003,3 +1003,52 @@ def test_a_frame_with_trailed_bright_stars_is_never_the_reference():
     judge(stats)
     ref = g.pick_reference(stats)
     assert ref is not None and ref is not jolted
+
+
+# IC 1805, 6 Dec 2026: 133 of 272 frames clouded out completely (0 stars,
+# background evenness ~0.3). Judged with them, the night's "typical" frame was
+# a cloud frame: the star floor fell to 15 and kept frames of 76-913 stars, and
+# the obstruction limit fell to 1.33 against clear frames reading 1.26-1.45,
+# rejecting 52 clean frames as "Roof, tree or cloud".
+# More overcast than clear, as on the real night (133 against 139): at an even
+# split the median falls between the groups and nothing fails.
+def _overcast_night(clear=50, overcast=70, thin=()):
+    rng = np.random.default_rng(6)
+    stats = [g.FrameStats(f"/n/clear{i}.fit", int(3000 + rng.integers(-300, 300)),
+                          float(2.55 + rng.normal(0, 0.08)), 1170.0, 1.0, True,
+                          elongation=float(1.17 + rng.normal(0, 0.03)),
+                          bright_elongation=float(1.12 + rng.normal(0, 0.04)),
+                          bg_spread=float(1.36 + rng.normal(0, 0.04)))
+             for i in range(clear)]
+    stats += [g.FrameStats(f"/n/overcast{i}.fit", 0, 0.0, 1155.0, 0.0, True,
+                           elongation=1.0, bg_spread=float(0.3 + rng.normal(0, 0.04)))
+              for i in range(overcast)]
+    stats += [g.FrameStats(f"/n/thin{i}.fit", n, 2.5, 1165.0, 0.2, True,
+                           elongation=1.25, bg_spread=0.3)
+              for i, n in enumerate(thin)]
+    return stats
+
+
+def test_an_overcast_half_night_does_not_make_clear_frames_look_obstructed():
+    stats = _overcast_night()
+    g.judge(stats, "normal")
+    clear = [s for s in stats if "clear" in s.path]
+    assert [s.reason_code for s in clear if not s.included] == []
+
+
+def test_an_overcast_half_night_does_not_lower_the_star_floor():
+    stats = _overcast_night(thin=(76, 161, 458, 913))
+    g.judge(stats, "normal")
+    thin = [s for s in stats if "thin" in s.path]
+    assert [s.reason_code for s in thin] == ["clouds"] * 4
+    # and the verdict quotes the clear frames' typical count, not a cloud's
+    quoted = int(thin[0].reason.rsplit("vs ", 1)[1].rstrip(")"))
+    assert 2700 <= quoted <= 3300
+
+
+def test_a_fully_overcast_night_still_keeps_everything_it_cannot_judge():
+    # Nothing has stars: there is no clear frame to measure against, and the
+    # rule stays what it was — no star floor, so nothing is called cloud.
+    stats = _overcast_night(clear=0, overcast=20)
+    g.judge(stats, "normal")
+    assert [s for s in stats if s.reason_code == "clouds"] == []
