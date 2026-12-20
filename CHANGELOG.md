@@ -2,6 +2,20 @@
 
 All notable changes to Nocturne. This project uses [semantic versioning](https://semver.org/); while pre-1.0, minor versions add features.
 
+## [0.60.0] — 2026-12-20
+
+Sign your pictures, stack home and remote nights together, and catch more bad frames.
+
+### Added
+- Signature: put your own transparent PNG mark on TIFF and PNG exports and on Share images. Set it up once in Settings › Signature (your PNG, default place, size, opacity and an optional capture-details line), then switch it on per picture in Export or Share, and move it for one picture when a bright star sits in your usual corner. It shows live on the canvas exactly as it will be exported, and keeps clear of Share's title plate.
+- Stacking frames from two setups, for example 10 s subs from home and 60 s subs from a remote observatory: each setup is graded on its own, and when stacked together the frames are matched on star brightness and weighted by their noise, so the short subs add signal instead of noise.
+
+### Changed
+- The Export step is regrouped: the options box shows only what the chosen format supports, and the last export has its own group. For FITS and Layers the Signature switch stays in view, greyed out, with the reason.
+- Gallery: one Send button, and the window closes once the picture is sent.
+- Frame grading catches trailing that only the brightest stars show, such as a short jolt of the mount, which the check on all stars missed.
+- A cloudy part of the night no longer loosens the grading limits: a night's star floor and cloud limit are measured on its clear frames only.
+
 ## [0.59.0] — 2026-12-03
 
 Turn or flip a finished picture without starting over, plus finer control in the painted background.
