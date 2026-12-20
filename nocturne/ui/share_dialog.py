@@ -90,7 +90,8 @@ class ShareDialog(QDialog):
                  annotations_on: bool = True, settings_saver=None,
                  *, is_async=None,
                  before_provider: Callable[..., np.ndarray] | None = None,
-                 video_ready: bool = True, signature_dir: str | None = None) -> None:
+                 video_ready: bool = True, signature_dir: str | None = None,
+                 open_settings: Callable[..., None] | None = None) -> None:
         """`annotated_rgb8` is the same frame with the plate-solve overlay burned
         in, supplied only when a valid solution exists. Sharing an annotated
         image was previously impossible — Share received raw pixels, so the one
@@ -217,13 +218,15 @@ class ShareDialog(QDialog):
         self._format_box.setToolTip("PNG is lossless — better for labels and the title plate")
 
         # Share's own switch, off every time the dialog opens (he signs some
-        # pictures, not all); the PNG, place, size and opacity are the same
-        # settings Export uses.
+        # pictures, not all); the PNG, size and opacity are the same Settings ▸
+        # Signature that Export uses. A place picked here is this share's only.
         from .signature_controls import SignatureControls
         saver = settings_saver
+        self._open_settings_cb = open_settings
         self._signature = SignatureControls(
             settings, (lambda: saver(settings)) if saver else (lambda: None),
-            store_dir=signature_dir)
+            store_dir=signature_dir,
+            open_settings=self._open_signature_settings if open_settings else None)
         self._signature.set_on(False)
         self._signature.changed.connect(self._refresh_preview)
 
@@ -869,6 +872,13 @@ class ShareDialog(QDialog):
                    "choose a smaller size if you would rather it did not."
                    if getattr(self, "_wrapped", False) else "")
         self.status.setText(" · ".join(x for x in (message, warning) if x))
+
+    def _open_signature_settings(self) -> None:
+        """Settings ▸ Signature over this dialog; the owner updates the shared
+        settings object in place, so re-reading it is enough."""
+        self._open_settings_cb(self)
+        self._signature.reload()
+        self._refresh_preview()
 
     def _sync_signature_place(self) -> None:
         """Keep the signature clear of the title plate by FOOTPRINT: every place

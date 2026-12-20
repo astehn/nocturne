@@ -1,3 +1,4 @@
+import dataclasses
 import sys
 from PySide6.QtWidgets import QPushButton
 import pytest
@@ -374,6 +375,7 @@ _TABS = {
     "General": ("_dir", "_handle"),
     "External tools": ("_gx", "_rc", "_starnet", "_astap", "rescan_btn", "denoise_box"),
     "Privacy": ("check_updates", "telemetry"),
+    "Signature": ("signature",),
 }
 
 
@@ -549,3 +551,65 @@ def test_no_result_given_is_not_reported_as_off(qtbot):
     dlg = SettingsDialog(Settings())
     qtbot.addWidget(dlg)
     assert "not checked yet" in _version_text(dlg).lower()
+
+
+def test_signature_tab_opens_when_asked(qtbot):
+    dlg = SettingsDialog(Settings(), tab="Signature")
+    qtbot.addWidget(dlg)
+    assert dlg.tabs.currentWidget() is dlg.signature
+    plain = SettingsDialog(Settings())
+    qtbot.addWidget(plain)
+    assert plain.tabs.currentIndex() == 0
+
+
+def test_signature_edits_reach_result_only(qtbot, tmp_path):
+    from PIL import Image
+    src = tmp_path / "mine.png"
+    Image.new("RGBA", (30, 10), (255, 255, 255, 200)).save(src)
+    s = Settings()
+    before = dataclasses.asdict(s)
+    dlg = SettingsDialog(s, signature_dir=str(tmp_path / "store"),
+                         choose_signature=lambda: str(src))
+    qtbot.addWidget(dlg)
+    dlg.signature._change.click()
+    dlg.signature._size.setValue(20)
+    dlg.signature._place.setCurrentText("tl")
+    assert dataclasses.asdict(s) == before, "nothing written while the dialog is open"
+    dlg._accept()
+    assert dlg.result() == dlg.DialogCode.Accepted
+    out = dlg.result_settings()
+    assert out.signature_path == str(tmp_path / "store" / "signature.png")
+    assert (out.signature_size, out.signature_place) == (0.2, "tl")
+    assert dataclasses.asdict(s) == before, "result_settings amends a copy"
+
+
+def test_signature_cancel_stores_nothing(qtbot, tmp_path):
+    from PIL import Image
+    src = tmp_path / "mine.png"
+    Image.new("RGBA", (30, 10), (255, 255, 255, 200)).save(src)
+    dlg = SettingsDialog(Settings(), signature_dir=str(tmp_path / "store"),
+                         choose_signature=lambda: str(src))
+    qtbot.addWidget(dlg)
+    dlg.signature._change.click()
+    dlg.reject()
+    assert not (tmp_path / "store").exists()
+
+
+def test_signature_store_failure_keeps_the_dialog_open(qtbot, tmp_path, monkeypatch):
+    from PIL import Image
+    from nocturne.ui import signature_controls as sc
+    src = tmp_path / "mine.png"
+    Image.new("RGBA", (30, 10), (255, 255, 255, 200)).save(src)
+    dlg = SettingsDialog(Settings(), signature_dir=str(tmp_path / "store"),
+                         choose_signature=lambda: str(src))
+    qtbot.addWidget(dlg)
+    dlg.signature._change.click()
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(sc, "store_signature", boom)
+    dlg.tabs.setCurrentIndex(0)
+    dlg._accept()
+    assert dlg.result() != dlg.DialogCode.Accepted
+    assert dlg.tabs.currentWidget() is dlg.signature
+    assert dlg.signature._note.text() == sc.NOTE_UNREADABLE
+

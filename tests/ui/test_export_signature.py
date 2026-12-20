@@ -262,10 +262,17 @@ def test_overlay_follows_the_step_the_format_and_the_switch(qtbot, tmp_path):
     view = win.image_view
     assert view._signature_item is not None
     old = view._signature_item
-    win._panel.signature_controls._size.setValue(10)         # a slider tick: the canvas follows at once
+    win._panel.signature_controls._place.setCurrentText("br")   # a place click: the canvas follows at once
     assert view._signature_item is not None and view._signature_item is not old
     win._panel.format_box.setCurrentText("FITS")
     assert view._signature_item is None, "FITS is never signed, so nothing is previewed"
+    ctl = win._panel.signature_controls
+    assert not ctl.isHidden() and not ctl._switch.isEnabled(), "greyed, not gone"
+    assert not win._panel.options_card.isHidden()
+    assert "FITS" in ctl._note.text()
+    assert not ctl._switch.isChecked() and ctl.is_on()
+    win._rebuild_panel()                       # e.g. Settings OK while on FITS
+    assert win._signature_on, "the choice survives a rebuild on FITS"
     win._panel.format_box.setCurrentText("PNG")
     assert view._signature_item is not None
     win._panel.format_box.setCurrentText("Starless + Stars (two TIFFs)")
@@ -396,8 +403,8 @@ def test_signature_kept_across_a_new_history_version(qtbot, tmp_path, monkeypatc
 
 
 def test_share_edits_reach_the_export_panel_and_canvas(qtbot, tmp_path, monkeypatch):
-    """Share's controls write the same settings; after it closes the live panel
-    and the canvas must show what Export... would write."""
+    """Settings changed from Share (its Settings link) reach the live panel and
+    canvas after Share closes: they must show what Export... would write."""
     from PySide6.QtCore import QObject
     from nocturne.ui import main_window as mw
     win = _window(qtbot, tmp_path, _fixture("stretched"))
@@ -409,7 +416,7 @@ def test_share_edits_reach_the_export_panel_and_canvas(qtbot, tmp_path, monkeypa
     class _Dlg(QObject):
         def __init__(self, *a, **k):
             super().__init__()
-        def exec(self):                     # Share's own controls change the settings
+        def exec(self):
             win.settings.signature_size = 0.3
             win.settings.signature_place = "bl"
         def deleteLater(self):
@@ -419,8 +426,7 @@ def test_share_edits_reach_the_export_panel_and_canvas(qtbot, tmp_path, monkeypa
     win._open_share(np.zeros((60, 80, 3), np.uint8), {}, None, None, True)
     ctl = win._panel.signature_controls
     assert ctl.spec() != before and ctl.spec().size == 0.3 and ctl.spec().place == "bl"
-    assert ctl._size.value() == 30 and ctl._place.currentText() == "bl", \
-        "the controls show what Share set, not what they showed before"
+    assert ctl._place.currentText() == "bl", "the controls show the new default"
     shown = win.image_view._signature_item
     assert shown is not None and shown is not old
     assert (shown.pos().x(), shown.pos().y()) != old_pos, "the canvas moved with it"
@@ -530,3 +536,55 @@ def test_switching_on_scrolls_the_signature_block_into_view(qtbot, tmp_path):
     assert ctl.is_on(), "fixture: a stored PNG, so no picker"
     qtbot.waitUntil(lambda: bottom() > scroll.viewport().height())   # precondition: it IS below the fold
     qtbot.waitUntil(lambda: bottom() <= bar.value() + scroll.viewport().height(), timeout=2000)
+
+
+def test_place_override_is_per_picture(qtbot, tmp_path):
+    from tests.ui.test_main_window import _make_fits
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    _sign(win, _sig_png(tmp_path), place="br")
+    win._panel.signature_controls._place.setCurrentText("tl")
+    assert win._signature_place == "tl" and _layer(win).x < 10
+    assert win.settings.signature_place == "br", "the default is untouched"
+    win._go_to_id("levels")
+    win._go_to_id("export")
+    assert win._panel.signature_controls.spec().place == "tl", "kept across a rebuild"
+    win.open_fits(_make_fits(tmp_path))
+    assert win._signature_place is None, "a new picture starts on the default"
+
+
+def test_settings_ok_updates_in_place_and_the_canvas_follows(qtbot, tmp_path, monkeypatch):
+    from nocturne.ui import main_window as mw
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    _sign(win, _sig_png(tmp_path), place="tl", size=0.2)
+    held = win.settings
+    old = win.image_view._signature_item
+    seen = {}
+
+    class _Dlg:
+        def __init__(self, settings, parent=None, **k):
+            seen.update(k, parent=parent)
+            self._s = settings
+        def exec(self):
+            return True
+        def result_settings(self):
+            import dataclasses
+            return dataclasses.replace(self._s, signature_size=0.3)
+
+    monkeypatch.setattr(mw, "SettingsDialog", _Dlg)
+    win._open_settings(tab="Signature")
+    assert seen["tab"] == "Signature" and seen["signature_dir"] == win._signature_dir
+    assert win.settings is held and held.signature_size == 0.3, "amended in place"
+    assert win._panel.signature_controls.is_on(), "the switch survives the rebuild"
+    assert win.image_view._signature_item is not old
+    assert win._panel.signature_controls.spec().size == 0.3
+
+
+def test_export_settings_link_opens_signature_tab(qtbot, tmp_path, monkeypatch):
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    _sign(win, _sig_png(tmp_path))
+    calls = []
+    monkeypatch.setattr(win, "_open_settings", lambda **k: calls.append(k))
+    win._panel.signature_controls._hint.linkActivated.emit("settings")
+    assert calls == [], "deferred: the panel is rebuilt on OK"
+    qtbot.waitUntil(lambda: calls == [{"tab": "Signature"}], timeout=2000)
+

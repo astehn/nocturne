@@ -660,8 +660,9 @@ class MainWindow(QMainWindow):
         self._last_export: tuple[str, str] | None = None
         # Export's signature switch: per picture, NOT a setting. Held here (the
         # panel is rebuilt often and takes the controls with it) and handed back
-        # to each new panel's controls.
+        # to each new panel's controls. The same for its place override.
         self._signature_on = False
+        self._signature_place = None
         self._hint_source = "header"  # where the solver's scale hint came from
         self._solve_freshness = None  # "solved" | "cached" | None -- drives SolvePanel's
                                        # badge alongside "not_solved"/"stale", which are
@@ -5860,6 +5861,7 @@ class MainWindow(QMainWindow):
         self._recover_prep = self._lc_prep = None
         self._last_export = None
         self._signature_on = False     # he signs some pictures, not all
+        self._signature_place = None   # a place chosen for one picture is not for the next
         self.image_view.set_signature_overlay(None)
         # A gallery send and an export record belong to the picture they were made from.
         self._gallery_send = None
@@ -7949,7 +7951,9 @@ class MainWindow(QMainWindow):
                           before_provider=lambda box, token, p=self.project, at=position:
                               before_rgb8(p, at, box, token),
                           video_ready=video_ready,
-                          signature_dir=self._signature_dir)
+                          signature_dir=self._signature_dir,
+                          open_settings=lambda parent: self._open_settings(
+                              tab="Signature", parent=parent))
         dlg.exec()
         # Share's controls wrote the same settings: bring Export's panel and
         # canvas in line, or Export… would write what neither shows.
@@ -8370,9 +8374,14 @@ class MainWindow(QMainWindow):
     # --- signature (Export step) ---------------------------------------------
     def _fill_signature_slot(self, panel) -> None:
         from .signature_controls import SignatureControls
+        # Deferred: OK rebuilds this panel, and the link's own label must not be
+        # deleted under the click that is still being delivered.
         ctl = SignatureControls(
             self.settings, lambda: save_settings(self.settings, self._settings_path),
-            store_dir=self._signature_dir)
+            store_dir=self._signature_dir,
+            open_settings=lambda: QTimer.singleShot(
+                0, self, lambda: self._open_settings(tab="Signature")))
+        ctl.set_place_override(self._signature_place)
         ctl.set_on(self._signature_on)
         self._signature_on = ctl.is_on()      # a PNG gone missing turns it off
         ctl.changed.connect(self._on_signature_changed)
@@ -8386,6 +8395,7 @@ class MainWindow(QMainWindow):
     def _on_signature_changed(self) -> None:
         ctl = getattr(self._panel, "signature_controls", None)
         if ctl is not None:
+            self._signature_place = ctl.place_override()
             was_on, self._signature_on = self._signature_on, ctl.is_on()
             if self._signature_on and not was_on:
                 # At 1280×800 the block opens below the fold: the switch moved
@@ -8554,16 +8564,21 @@ class MainWindow(QMainWindow):
             done(self._update_result)
         run_async(self._pool, fetch, landed)
 
-    def _open_settings(self) -> None:
-        dlg = SettingsDialog(self.settings, self, update_result=self._update_result,
-                             on_check_now=self._check_for_update_now)
+    def _open_settings(self, tab: str | None = None, parent=None) -> None:
+        dlg = SettingsDialog(self.settings, parent or self, update_result=self._update_result,
+                             on_check_now=self._check_for_update_now,
+                             signature_dir=self._signature_dir, tab=tab)
         self._settings_dlg = dlg     # so a startup check landing now reaches it
         try:
             accepted = dlg.exec()
         finally:
             self._settings_dlg = None
         if accepted:
-            self.settings = dlg.result_settings()
+            # Amended IN PLACE: an open Share dialog holds this same object and
+            # must see the new signature settings when Settings closes over it.
+            new = dlg.result_settings()
+            for f in dataclasses.fields(new):
+                setattr(self.settings, f.name, getattr(new, f.name))
             save_settings(self.settings, self._settings_path)
             self._sync_solve_action_enabled()   # installing ASTAP lights it up now
             self._apply_toolbar_style()

@@ -254,6 +254,13 @@ _FORMAT_TILES = [
     ("Layers", "starless + stars", "stack"),
 ]
 _LAYERS_FORMAT = "Starless + Stars (two TIFFs)"
+SIGNABLE_FORMATS = ("TIFF (16-bit)", "PNG")
+SIGNATURE_UNAVAILABLE = {
+    "FITS": "FITS keeps the data as it is, so it carries no signature. "
+            "Choose TIFF or PNG to sign.",
+    _LAYERS_FORMAT: "The starless + stars pair carries no signature. "
+                    "Choose TIFF or PNG to sign.",
+}
 # Short labels for the colour-space buttons; the VALUES stay core.colour.SPACES.
 _SPACE_LABELS = {"Display P3": "P3", "ProPhoto RGB": "ProPhoto"}
 _GALLERY_HINT_WAIT = "Available after you export."
@@ -1479,16 +1486,26 @@ def build_panel(
 
         def _refresh_options(fmt: str | None = None) -> None:
             fmt = fmt or box.currentText()
-            w.options_card.setVisible(fmt != "FITS")
-            sig_host.setVisible(fmt in ("TIFF (16-bit)", "PNG")
-                                and w.signature_slot.count() > 0)
-            # Mono: no colour space to choose (spec 2026-12-06, settled).
-            space_label.setVisible(not mono)
-            space_box.setVisible(not mono)
-            space_note.setVisible(not mono)
+            # Mono: no colour space to choose (spec 2026-12-06, settled); FITS
+            # has none either.
+            space = not mono and fmt != "FITS"
+            space_label.setVisible(space)
+            space_box.setVisible(space)
+            space_note.setVisible(space)
+            # The signature stays in view for every format, greyed out with the
+            # reason where it cannot go: hidden, it read as "not there at all"
+            # (Andreas, 2026-12-20).
+            sig = w.signature_slot.count() > 0
+            sig_host.setVisible(sig)
+            ctl = getattr(w, "signature_controls", None)
+            if ctl is not None:
+                ctl.set_available(fmt in SIGNABLE_FORMATS, SIGNATURE_UNAVAILABLE.get(fmt, ""))
             w.burn_row.setVisible(fmt == "PNG" and w._burn_available)
             if w.split_note is not None:
                 w.split_note.setVisible(fmt == _LAYERS_FORMAT)
+            w.options_card.setVisible(
+                space or sig or (fmt == "PNG" and w._burn_available)
+                or (w.split_note is not None and fmt == _LAYERS_FORMAT))
 
         def _set_burn_available(ok: bool) -> None:
             w._burn_available = bool(ok)
