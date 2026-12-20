@@ -6,7 +6,7 @@ from PIL import Image  # noqa: E402
 
 from nocturne.settings import Settings  # noqa: E402
 from nocturne.ui.signature_controls import (  # noqa: E402
-    NOTE_MISSING, NOTE_NO_ALPHA, SignatureControls,
+    NOTE_MISSING, NOTE_NO_ALPHA, NOTE_UNREADABLE, SignatureControls, SignatureSettings,
 )
 
 
@@ -57,50 +57,9 @@ def test_choose_stores_and_shows_thumbnail(qtbot, tmp_path):
     c._switch.click()
     assert c.is_on() and not c._block.isHidden()
     assert s.signature_path.endswith("signature.png") and s.signature_path != str(tmp_path / "sig.png")
-    assert c._thumb.pixmap() is not None and not c._thumb.pixmap().isNull()
     assert c.spec().path == s.signature_path
     assert seen and saves
     assert c._note.isHidden()
-
-
-def test_controls_write_settings_and_emit_changed(qtbot, tmp_path):
-    c, s, saves, _ = _make(qtbot, tmp_path)
-    c._switch.click()
-    seen = []
-    c.changed.connect(lambda: seen.append(1))
-    n = len(saves)
-    c._place.setCurrentText("tl")
-    assert s.signature_place == "tl"
-    c._size.setValue(20)
-    assert s.signature_size == pytest.approx(0.20) and c._size_val.text() == "20 %"
-    c._opacity.setValue(50)
-    assert s.signature_opacity == pytest.approx(0.50) and c._opacity_val.text() == "50 %"
-    c._details.click()
-    assert s.signature_details is True
-    assert len(seen) == 4, "changed stays immediate: the canvas follows the slider"
-    assert len(saves) == n, "the SAVE waits for the debounce"
-    c.flush_save()
-    assert len(saves) - n == 1, "four ticks, one write"
-    c.flush_save()
-    assert len(saves) - n == 1, "nothing pending, nothing written"
-    spec = c.spec()
-    assert (spec.place, spec.size, spec.opacity, spec.details) == ("tl", 0.20, 0.50, True)
-
-
-def test_second_instance_reads_same_settings(qtbot, tmp_path):
-    c, s, *_ = _make(qtbot, tmp_path)
-    c._switch.click()
-    c._place.setCurrentText("bc")
-    c._size.setValue(25)
-    c._opacity.setValue(40)
-    c._details.click()
-    c2, *_ = _make(qtbot, tmp_path, settings=s)
-    assert c2._place.currentText() == "bc"
-    assert c2._size.value() == 25 and c2._opacity.value() == 40
-    assert c2._details.isChecked()
-    assert not c2.is_on()
-    c2.set_on(True)            # no picker, no signal
-    assert c2.is_on() and not c2._block.isHidden()
 
 
 def test_missing_png_turns_off_with_note(qtbot, tmp_path):
@@ -153,39 +112,6 @@ def test_unreadable_file_shows_note_and_stays_off(qtbot, tmp_path):
     assert not c._note.isHidden()
 
 
-@pytest.mark.parametrize("selected,disabled,expected", [
-    ("bl", "bl", "br"), ("br", "br", "bl"), ("bc", "bc", "br"), ("tl", "br", "tl")])
-def test_disable_place_moves_selection_to_opposite_corner(qtbot, tmp_path, selected, disabled, expected):
-    from nocturne.core.signature import PLACES
-    c, s, saves, _ = _make(qtbot, tmp_path)
-    c._switch.click()
-    c._place.setCurrentText(selected)
-    n = len(saves)
-    seen = []
-    c.changed.connect(lambda: seen.append(1))
-    c.disable_places({disabled})
-    assert c._place.currentText() == expected
-    assert c.spec().place == expected
-    assert s.signature_place == selected and len(saves) == n and seen == []
-    btn = c._place.buttons()[PLACES.index(disabled)]
-    assert not btn.isEnabled()
-    c.disable_places(())
-    assert btn.isEnabled()
-    assert c._place.currentText() == selected and c.spec().place == selected
-    assert s.signature_place == selected
-
-
-@pytest.mark.parametrize("selected,disabled,expected", [
-    ("br", {"br", "bl"}, "tr"), ("bl", {"bl", "br"}, "tl"), ("tl", {"tl", "tr", "bl"}, "bc"),
-    ("br", {"br", "bl", "tr"}, "tl"), ("bc", {"bc", "br"}, "tl")])
-def test_disable_places_fallback_order(qtbot, tmp_path, selected, disabled, expected):
-    c, s, *_ = _make(qtbot, tmp_path)
-    c._switch.click()
-    c._place.setCurrentText(selected)
-    c.disable_places(disabled)
-    assert c.spec().place == expected and s.signature_place == selected
-
-
 def test_every_place_disabled_means_no_spec(qtbot, tmp_path):
     from nocturne.core.signature import PLACES
     c, s, *_ = _make(qtbot, tmp_path)
@@ -194,69 +120,6 @@ def test_every_place_disabled_means_no_spec(qtbot, tmp_path):
     assert c.spec() is None
     c.disable_places(())
     assert c.spec() is not None
-
-
-def test_choosing_a_place_while_one_is_disabled_is_saved(qtbot, tmp_path):
-    c, s, *_ = _make(qtbot, tmp_path)
-    c._switch.click()
-    c._place.setCurrentText("bl")
-    c.disable_places({"bl"})
-    c._place.setCurrentText("tr")
-    assert s.signature_place == "tr"
-    c.disable_places(())
-    assert c.spec().place == "tr"
-
-
-def test_save_debounced_then_written_by_timer(qtbot, tmp_path):
-    c, s, saves, _ = _make(qtbot, tmp_path)
-    c._switch.click()
-    n = len(saves)
-    for v in range(10, 30):
-        c._size.setValue(v)
-    assert len(saves) == n
-    qtbot.waitUntil(lambda: len(saves) == n + 1, timeout=3000)
-    qtbot.wait(600)
-    assert len(saves) == n + 1
-
-
-def test_pending_save_flushed_on_hide(qtbot, tmp_path):
-    c, s, saves, _ = _make(qtbot, tmp_path)
-    c._switch.click()
-    n = len(saves)
-    c._size.setValue(22)
-    c.hide()
-    assert len(saves) == n + 1
-
-
-def test_pending_save_flushed_on_destroy(qtbot, tmp_path):
-    import shiboken6
-    c, s, saves, _ = _make(qtbot, tmp_path)
-    c._switch.click()
-    n = len(saves)
-    c._size.setValue(22)
-    # Deleted while still shown, as a panel rebuild does: no hide first.
-    c.setParent(None)
-    shiboken6.delete(c)
-    assert len(saves) == n + 1
-
-
-def test_reload_follows_a_sibling_that_changed_the_shared_settings(qtbot, tmp_path):
-    first, s, _saves, _picks = _make(qtbot, tmp_path)
-    first._switch.click()
-    assert first.is_on()
-    second = SignatureControls(s, lambda: None)
-    qtbot.addWidget(second)
-    second.set_on(True)
-    second._size.setValue(25)
-    second._opacity.setValue(40)
-    second._place.setCurrentText("tl")
-    assert first._size.value() != 25, "fixture: the first one still shows the old values"
-    first.reload()
-    assert (first._size.value(), first._opacity.value(), first._place.currentText()) \
-        == (25, 40, "tl")
-    assert first._size_val.text() == "25 %"
-    assert first.spec() == second.spec()
-    assert first.is_on() and not first._block.isHidden()
 
 
 def test_reload_keeps_off_and_disabled_places(qtbot, tmp_path):
@@ -290,3 +153,149 @@ def test_a_store_goes_under_the_given_folder(qtbot, tmp_path):
     c._switch.click()
     assert s.signature_path == str(folder / "signature.png")
     assert (folder / "signature.png").is_file()
+
+
+# -- the switch: place override ------------------------------------------------
+
+def test_the_switch_has_no_size_opacity_or_png_controls(qtbot, tmp_path):
+    """Set once, so they live in Settings ▸ Signature (Andreas, 2026-12-20)."""
+    c, *_ = _make(qtbot, tmp_path)
+    for attr in ("_size", "_opacity", "_details", "_thumb", "_change"):
+        assert not hasattr(c, attr), attr
+
+
+def test_place_override_is_this_pictures_and_never_saved(qtbot, tmp_path):
+    c, s, saves, _ = _make(qtbot, tmp_path)
+    c._switch.click()
+    n = len(saves)
+    seen = []
+    c.changed.connect(lambda: seen.append(1))
+    c._place.setCurrentText("tl")
+    assert c.spec().place == "tl" and c.place_override() == "tl"
+    assert s.signature_place == "br" and len(saves) == n, "the default is untouched"
+    assert seen == [1], "the canvas follows at once"
+    c._place.setCurrentText("br")                # back to the default
+    assert c.place_override() is None and c.spec().place == "br"
+
+
+def test_override_restored_without_a_signal(qtbot, tmp_path):
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    seen = []
+    c.changed.connect(lambda: seen.append(1))
+    c.set_place_override("bc")
+    assert c._place.currentText() == "bc" and c.spec().place == "bc" and seen == []
+    c.set_place_override(None)
+    assert c._place.currentText() == "br" and c.spec().place == "br"
+    c.set_place_override("nonsense")
+    assert c.place_override() is None
+
+
+def test_no_override_follows_a_new_default(qtbot, tmp_path):
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    s.signature_place = "tr"                     # Settings changed it
+    c.reload()
+    assert c._place.currentText() == "tr" and c.spec().place == "tr"
+    c._place.setCurrentText("bl")
+    s.signature_place = "tl"
+    c.reload()
+    assert c.spec().place == "bl", "an override outlives a new default"
+
+
+def test_spec_uses_settings_size_opacity_details(qtbot, tmp_path):
+    s = Settings()
+    s.signature_size, s.signature_opacity, s.signature_details = 0.2, 0.5, True
+    c, *_ = _make(qtbot, tmp_path, settings=s)
+    c._switch.click()
+    spec = c.spec()
+    assert (spec.place, spec.size, spec.opacity, spec.details) == ("br", 0.2, 0.5, True)
+
+
+@pytest.mark.parametrize("selected,disabled,expected", [
+    ("bl", "bl", "br"), ("br", "br", "bl"), ("bc", "bc", "br"), ("tl", "br", "tl")])
+def test_disable_place_moves_selection_to_opposite_corner(qtbot, tmp_path, selected, disabled, expected):
+    from nocturne.core.signature import PLACES
+    c, s, saves, _ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c._place.setCurrentText(selected)
+    n = len(saves)
+    seen = []
+    c.changed.connect(lambda: seen.append(1))
+    c.disable_places({disabled})
+    assert c._place.currentText() == expected
+    assert c.spec().place == expected
+    assert len(saves) == n and seen == []
+    btn = c._place.buttons()[PLACES.index(disabled)]
+    assert not btn.isEnabled()
+    c.disable_places(())
+    assert btn.isEnabled()
+    assert c._place.currentText() == selected and c.spec().place == selected
+    assert s.signature_place == "br"
+
+
+@pytest.mark.parametrize("selected,disabled,expected", [
+    ("br", {"br", "bl"}, "tr"), ("bl", {"bl", "br"}, "tl"), ("tl", {"tl", "tr", "bl"}, "bc"),
+    ("br", {"br", "bl", "tr"}, "tl"), ("bc", {"bc", "br"}, "tl")])
+def test_disable_places_fallback_order(qtbot, tmp_path, selected, disabled, expected):
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c._place.setCurrentText(selected)
+    c.disable_places(disabled)
+    assert c.spec().place == expected
+
+
+# -- the switch: greyed for formats that cannot carry it -----------------------
+
+def test_unavailable_greys_the_switch_and_keeps_its_state(qtbot, tmp_path):
+    c, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    assert c.is_on() and c.spec() is not None
+    c.set_available(False, "FITS carries no signature")
+    assert not c._switch.isEnabled() and c._block.isHidden()
+    assert not c._switch.isChecked(), "greyed reads as off, so it never looks signed"
+    assert c.is_on(), "but the picture's choice is kept"
+    c.reload()
+    c.set_on(True)
+    assert c.is_on() and not c._switch.isChecked() and c._block.isHidden()
+    assert c.spec() is None, "never signed while unavailable"
+    assert c._note.text() == "FITS carries no signature" and not c._note.isHidden()
+    c.set_available(True)
+    assert c._switch.isEnabled() and c._switch.isChecked()
+    assert not c._block.isHidden() and c.spec() is not None
+    assert c._note.isHidden(), "the reason goes with the format"
+
+
+def test_off_stays_off_through_unavailable(qtbot, tmp_path):
+    c, *_ = _make(qtbot, tmp_path)
+    c.set_available(False, "x")
+    c.set_available(True)
+    assert not c.is_on() and not c._switch.isChecked()
+
+
+def test_available_again_keeps_an_unrelated_note(qtbot, tmp_path):
+    c, *_ = _make(qtbot, tmp_path, alpha=False)
+    c._switch.click()
+    assert c._note.text() == NOTE_NO_ALPHA
+    c.set_available(True)
+    assert c._note.text() == NOTE_NO_ALPHA
+    c.set_available(False, "FITS carries no signature")
+    c.set_available(False, "Layers carries no signature")
+    assert c._note.text() == "Layers carries no signature"
+    c.set_available(True)
+    assert c._note.text() == NOTE_NO_ALPHA and not c._note.isHidden(), \
+        "the warning the format's reason covered comes back"
+
+
+def test_clicking_the_fallback_place_keeps_it(qtbot, tmp_path):
+    from nocturne.core.signature import PLACES
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c.disable_places({"br"})                     # Share's plate covers the default
+    assert c.spec().place == "bl"
+    seen = []
+    c.changed.connect(lambda: seen.append(1))
+    c._place.buttons()[PLACES.index("bl")].click()
+    assert c.place_override() == "bl" and seen == [1]
+    c.disable_places(())
+    assert c.spec().place == "bl", "it stays where the user put it"

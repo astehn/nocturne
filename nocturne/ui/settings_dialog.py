@@ -110,7 +110,8 @@ def update_status_html(result) -> str:
 
 class SettingsDialog(QDialog):
     def __init__(self, settings: Settings, parent=None, *, update_result=None,
-                 on_check_now=None) -> None:
+                 on_check_now=None, signature_dir: str | None = None,
+                 tab: str | None = None, choose_signature=None) -> None:
         """`update_result`: what the startup check found, see
         `update_status_html`. `on_check_now(done)`: asks GitHub off the UI
         thread and calls `done((outcome, "now"))` — the owner does the
@@ -260,6 +261,16 @@ class SettingsDialog(QDialog):
         pv.addStretch(1)
         self.tabs.addTab(privacy, "Privacy")
 
+        # Set once, used by the Export and Share switches (Andreas, 2026-12-20).
+        from .signature_controls import SignatureSettings
+        self.signature = SignatureSettings(settings, choose_file=choose_signature,
+                                           store_dir=signature_dir)
+        self.tabs.addTab(self.signature, "Signature")
+        if tab:
+            for i in range(self.tabs.count()):
+                if self.tabs.tabText(i) == tab:
+                    self.tabs.setCurrentIndex(i)
+
         # QTabWidget sizes to its LARGEST page, so switching tabs never resizes
         # the window — nothing moves (piece 1's rule).
         layout = QVBoxLayout(self)
@@ -267,10 +278,24 @@ class SettingsDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self._fit_path_boxes()
+
+    def _accept(self) -> None:
+        """OK copies a newly chosen signature PNG in first: a file that cannot
+        be read keeps the dialog open on the Signature tab, with the note."""
+        from .signature_controls import NOTE_UNREADABLE
+        try:
+            self._signature_path = self.signature.commit_png()
+        except Exception:
+            self.tabs.setCurrentWidget(self.signature)
+            self.signature._show_note(NOTE_UNREADABLE)
+            return
+        self.accept()
+
+    _signature_path: str | None = None
 
     def set_update_result(self, result) -> None:
         """The owner's check landed while this dialog was open (it opened on
@@ -428,4 +453,6 @@ class SettingsDialog(QDialog):
             telemetry=("on" if self.telemetry.isChecked() else "off"),
             toolbar_style=("icons" if self.toolbar_box.currentText() == "Icons only"
                            else "text"),
+            **self.signature.fields(),
+            **({"signature_path": self._signature_path} if self._signature_path else {}),
         )
