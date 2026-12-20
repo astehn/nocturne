@@ -130,9 +130,10 @@ class SignatureControls(QWidget):
         if open_settings:
             self._hint.setTextFormat(Qt.TextFormat.RichText)
             self._hint.linkActivated.connect(lambda _h: self._open_settings())
+        # Inside the block: outside it, the always-shown line pushed Export's
+        # options card past the 1280x800 fold (test_export_panel's fit check).
+        b.addWidget(self._hint)
         root.addWidget(self._block)
-        # Outside the block: findable before anything is signed.
-        root.addWidget(self._hint)
 
         self._block.setVisible(False)
         self._show_place()
