@@ -8590,6 +8590,15 @@ class MainWindow(QMainWindow):
     def _rebuild_panel(self) -> None:
         stage = self._stages[self._stage]
         loaded = self.project is not None
+        # Export rebuilt in place (Settings OK, e.g. from the signature link):
+        # keep the format, colour space and burn the user had chosen. A fresh
+        # panel starts on TIFF/sRGB, and the next export went out sRGB silently.
+        old = getattr(self, "_panel", None)
+        keep_export = None
+        if (stage.id == "export" and old is not None and shiboken6.isValid(old)
+                and hasattr(old, "signature_slot")):
+            keep_export = (old.format_box.currentText(), old.space_box.currentText(),
+                           old.burn_annotations.isChecked())
         if stage.id == "stretch":
             self._stretch_pending = None
         if stage.id == "levels":
@@ -8755,6 +8764,11 @@ class MainWindow(QMainWindow):
             # is nothing to burn.
             new_panel.set_burn_available(solved)
         if stage.id == "export" and hasattr(new_panel, "signature_slot"):
+            if keep_export is not None:
+                fmt, space, burn = keep_export
+                new_panel.format_box.setCurrentText(fmt)
+                new_panel.space_box.setCurrentText(space)
+                new_panel.burn_annotations.setChecked(burn)
             self._fill_signature_slot(new_panel)
         new_panel.setMaximumWidth(RIGHT_PANE_MAX_W)   # keeps the pane, and so the
                                                      # canvas, a constant width

@@ -279,6 +279,34 @@ def test_available_again_keeps_an_unrelated_note(qtbot, tmp_path):
     assert c._note.text() == NOTE_NO_ALPHA
     c.set_available(True)
     assert c._note.text() == NOTE_NO_ALPHA
+    c.set_available(False, "FITS carries no signature")
+    c.set_available(False, "Layers carries no signature")
+    assert c._note.text() == "Layers carries no signature"
+    c.set_available(True)
+    assert c._note.text() == NOTE_NO_ALPHA and not c._note.isHidden(), \
+        "the warning the format's reason covered comes back"
+
+
+def test_clicking_the_fallback_place_keeps_it(qtbot, tmp_path):
+    from nocturne.core.signature import PLACES
+    c, s, *_ = _make(qtbot, tmp_path)
+    c._switch.click()
+    c.disable_places({"br"})                     # Share's plate covers the default
+    assert c.spec().place == "bl"
+    seen = []
+    c.changed.connect(lambda: seen.append(1))
+    c._place.buttons()[PLACES.index("bl")].click()
+    assert c.place_override() == "bl" and seen == [1]
+    c.disable_places(())
+    assert c.spec().place == "bl", "it stays where the user put it"
+
+
+def test_settings_link_is_there_while_off(qtbot, tmp_path):
+    s = Settings()
+    c = SignatureControls(s, lambda: None, open_settings=lambda: None)
+    qtbot.addWidget(c)
+    c.show()
+    assert not c.is_on() and not c._hint.isHidden()
 
 
 def test_settings_link_calls_the_owner(qtbot, tmp_path):

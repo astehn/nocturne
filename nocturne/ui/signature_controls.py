@@ -92,6 +92,7 @@ class SignatureControls(QWidget):
         self._available = True
         self._unavailable_reason = ""
         self._held_on = False        # the choice, while the switch is greyed out
+        self._covered_note = ""      # e.g. "no transparency", under a format's reason
 
         self.setObjectName("panelHost")
         root = QVBoxLayout(self)
@@ -129,13 +130,18 @@ class SignatureControls(QWidget):
         if open_settings:
             self._hint.setTextFormat(Qt.TextFormat.RichText)
             self._hint.linkActivated.connect(lambda _h: self._open_settings())
-        b.addWidget(self._hint)
         root.addWidget(self._block)
+        # Outside the block: findable before anything is signed.
+        root.addWidget(self._hint)
 
         self._block.setVisible(False)
         self._show_place()
         self._switch.toggled.connect(self._on_switch)
         self._place.currentTextChanged.connect(self._on_place)
+        # A click on the place already shown (a fallback the title plate moved
+        # it to) emits no change, but is still the user picking it.
+        for p, btn in zip(PLACES, self._place.buttons()):
+            btn.clicked.connect(lambda _c=False, p=p: self._on_place_clicked(p))
 
     # -- public API ------------------------------------------------------------
     def is_on(self) -> bool:
@@ -175,9 +181,12 @@ class SignatureControls(QWidget):
         self._switch.setEnabled(self._available)
         self._block.setVisible(self._available and on)
         if not self._available:
+            if not self._unavailable_reason:      # keep the note it covers up
+                self._covered_note = self._note.text()
             self._show_note(reason)
-        elif self._note.text() == self._unavailable_reason:
-            self._show_note("")
+        elif self._unavailable_reason and self._note.text() == self._unavailable_reason:
+            self._show_note(self._covered_note)
+            self._covered_note = ""
         self._unavailable_reason = "" if self._available else reason
 
     def reload(self) -> None:
@@ -297,6 +306,10 @@ class SignatureControls(QWidget):
                 return
         self._block.setVisible(True)
         self.changed.emit()
+
+    def _on_place_clicked(self, place: str) -> None:
+        if place != self._chosen() and place == self._place.currentText():
+            self._on_place(place)
 
     def _on_place(self, place: str) -> None:
         if self._loading:

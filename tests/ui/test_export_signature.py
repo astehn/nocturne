@@ -272,7 +272,12 @@ def test_overlay_follows_the_step_the_format_and_the_switch(qtbot, tmp_path):
     assert "FITS" in ctl._note.text()
     assert not ctl._switch.isChecked() and ctl.is_on()
     win._rebuild_panel()                       # e.g. Settings OK while on FITS
-    assert win._signature_on, "the choice survives a rebuild on FITS"
+    assert win._panel.format_box.currentText() == "FITS", "the format survives the rebuild"
+    ctl = win._panel.signature_controls
+    assert win._signature_on and ctl.is_on() and not ctl._switch.isChecked(), \
+        "the choice survives a rebuild on FITS, still shown off"
+    win._panel.format_box.setCurrentText("PNG")
+    assert ctl._switch.isChecked() and view._signature_item is not None
     win._panel.format_box.setCurrentText("PNG")
     assert view._signature_item is not None
     win._panel.format_box.setCurrentText("Starless + Stars (two TIFFs)")
@@ -575,8 +580,30 @@ def test_settings_ok_updates_in_place_and_the_canvas_follows(qtbot, tmp_path, mo
     assert seen["tab"] == "Signature" and seen["signature_dir"] == win._signature_dir
     assert win.settings is held and held.signature_size == 0.3, "amended in place"
     assert win._panel.signature_controls.is_on(), "the switch survives the rebuild"
-    assert win.image_view._signature_item is not old
+    shown = win.image_view._signature_item
+    assert shown is not None and shown.pixmap().width() != old.pixmap().width()
+    layer = _layer(win)
+    assert shown.pixmap().width() == layer.rgba.shape[1], "the canvas is the 0.3 layer"
     assert win._panel.signature_controls.spec().size == 0.3
+
+
+def test_export_choices_survive_a_rebuild_in_place(qtbot, tmp_path):
+    """The Settings link rebuilds the panel on OK: PNG, or TIFF in Adobe RGB,
+    must not quietly become TIFF + sRGB (review of ae89d11d)."""
+    win = _window(qtbot, tmp_path, _fixture("stretched"))
+    _sign(win, _sig_png(tmp_path))
+    win._panel.space_box.setCurrentText("Adobe RGB")
+    assert win._panel.space_box.currentText() == "Adobe RGB", "fixture: offered for TIFF"
+    win._rebuild_panel()
+    assert win._panel.format_box.currentText() == "TIFF (16-bit)"
+    assert win._panel.space_box.currentText() == "Adobe RGB"
+    win._panel.format_box.setCurrentText("PNG")
+    win._rebuild_panel()
+    assert win._panel.format_box.currentText() == "PNG"
+    win._go_to_id("levels")
+    win._go_to_id("export")
+    assert win._panel.format_box.currentText() == "TIFF (16-bit)", \
+        "arriving at Export afresh still starts on the default"
 
 
 def test_export_settings_link_opens_signature_tab(qtbot, tmp_path, monkeypatch):
